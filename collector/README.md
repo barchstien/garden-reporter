@@ -285,8 +285,12 @@ docker exec -it garden-reporter-influxdb influx
 # backup
 # from bastien@gnome-server:~/dev/garden-reporter/collector$ 
 bckdate=$(date +%y_%m_%d-%H_%M_%S)
-docker exec -it garden-reporter-influxdb bash -c "influx backup -b $BUCKET -t $INFLUX_TOKEN /tmp/$bckdate/"
+#docker exec -it garden-reporter-influxdb bash -c "influx backup -b $BUCKET -t $INFLUX_TOKEN /tmp/$bckdate/"
+# backup all !
+docker exec -it garden-reporter-influxdb bash -c "influx backup /tmp/$bckdate/"
 docker cp garden-reporter-influxdb:/tmp/$bckdate ./backup_influxdb/
+docker exec -it garden-reporter-influxdb rm -rf /tmp/$bckdate/
+# ? git push
 
 # restore
 docker cp ./backup_influxdb/$bckdate garden-reporter-influxdb:/tmp/backup
