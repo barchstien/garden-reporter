@@ -2,23 +2,26 @@ from influxdb_client.client.write_api import SYNCHRONOUS
 from influxdb_client import InfluxDBClient, Point
 import os
 
-'''Get influxdb secrets from env and expose a function to write a record'''
+'''Get influxdb token, org and bucket, and expose a function to write a record'''
 class InfluxDBWriter:
     # You can generate an API token from the "API Tokens Tab" in the UI
-    token = "set by env_file, see Readme.md"
-    org = "set by env_file"
-    bucket = "set by env_file"
+    token = "read from secrets/influx_token, see OPERATIONS.md"
+    org = "set by compose.yaml"
+    bucket = "set by compose.yaml"
     client = None
 
     def __init__(self, config):
         self.url = config['influxdb']['hostname']
-        # Get influxdb API token and friends from env_file
-        self.token = os.environ['INFLUX_TOKEN']
+        # API token: file secrets/influx_token, that compose.yaml gives as /run/secrets/influx_token.
+        # Outside docker: set INFLUX_TOKEN_FILE to the path of that file
+        with open(os.environ.get('INFLUX_TOKEN_FILE', '/run/secrets/influx_token')) as f:
+            self.token = f.read().strip()
+        # Org and bucket: 'environment' of the service collector in compose.yaml
         self.org = os.environ['ORG']
         self.bucket = os.environ['BUCKET']
         self.config = config
-        # debug. It's ok to print coz whoever has access to logs has access to env_file
-        print(f'Token: {self.token}\nOrg: {self.org}\nBucket: {self.bucket}\nConfig: {self.config}')
+        # debug. The token is not printed
+        print(f'Org: {self.org}\nBucket: {self.bucket}\nConfig: {self.config}')
         
         self.client = InfluxDBClient(
             url = self.url,

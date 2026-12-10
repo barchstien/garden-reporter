@@ -4,3 +4,10 @@
 **/env_file*
 **/__pycache__
 **/arduino_secrets.h
+
+# collector: secrets, backup archives (see collector/OPERATIONS.md), archives of the test instance (see collector/test/README.md)
+collector/secrets/
+collector/backups/
+collector/test/backups/
+# old manual InfluxDB backups: they contain API tokens in clear text
+collector/backup_influxdb/

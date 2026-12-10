@@ -1,0 +1,684 @@
+# Operations
+
+This document describes what runs on the server `potager` for the garden, and how to operate it.
+
+> **Before the first use.** Production does not match this document yet: it runs older versions and has no backup container.
+> [UPGRADE.md](UPGRADE.md) brings it there, once. Until that upgrade is done, follow UPGRADE.md, and not "Deploy a change".
+> The last step of UPGRADE.md deletes this note.
+
+## Purpose
+
+The garden has probes and a water controller.
+A probe measures the soil moisture, the temperature, the light and its battery. It sends its measurements by radio every 15 minutes.
+The water controller opens the watering valve. It sends a report over HTTP every 15 minutes, and every minute while it waters.
+
+The server `potager` (192.168.1.66) receives these measurements, stores them and displays them. 4 Docker containers do this work:
+
+- the **collector** receives the probes and the water controller, and writes the measurements to InfluxDB;
+- **InfluxDB** stores the measurements;
+- **Grafana** displays them in dashboards;
+- the **backup** copies all the data into 1 archive per day.
+
+This document calls these 4 containers, with their data, **production**.
+
+## Approach
+
+Production is operated with 6 rules.
+
+1. **The files of `collector/` define production.** `compose.yaml` defines the containers, and the 2 `Dockerfile` define
+   the 2 images that are built on the server. A change in these files reaches the running containers when you deploy it, not before.
+2. **The versions are fixed in these files**: InfluxDB, Grafana, rclone, Python and the Python libraries (see "Versions").
+   Docker never takes a newer one by itself. So the version that you test is the version that you deploy.
+3. **The data is outside the containers**, in Docker volumes and in the folder `backups/`.
+   A deployment replaces containers and keeps the data.
+4. **The secrets are files of the folder `secrets/`**, not in git. Each container gets the files that it needs, read-only.
+5. **One archive holds all the data of production**: the data of InfluxDB, the database of Grafana,
+   the configuration of the collector and the secrets. With this repository, it is enough to rebuild production on a new server.
+6. **A change is tested before it is deployed, and an archive is put aside before the deployment.**
+   The test runs on the test instance, a copy of production on the same server: [test/README.md](test/README.md).
+   The archive is what you restore if the deployment damages the data.
+
+## Architecture
+
+```
+  probes in the garden                 water controller
+       |  radio                              |  HTTP request, every 15 minutes
+       v                                     v
+  radio module /dev/ttyUSB0             port 8000 of the server
+       |                                     |
+       +------------> COLLECTOR <------------+
+                          |
+                          |  writes the measurements
+                          v
+                      INFLUXDB <------ reads ------ GRAFANA <------ you, in a browser
+
+                       BACKUP ------> backups/ ------> Google Drive
+                       copies InfluxDB, the database of Grafana and the configuration of the collector
+```
+
+**The containers.** `compose.yaml` gives each of them 2 names.
+A `docker compose` command takes the name of the service. A `docker` command takes the name of the container.
+
+```
+service      container                    its work
+collector    garden-reporter-collector    receives the probes and the water controller, writes to InfluxDB
+influxdb     garden-reporter-influxdb     stores the measurements
+grafana      garden-reporter-grafana      displays the measurements in dashboards
+backup       garden-reporter-backup       makes 1 archive per day, uploads it, deletes old archives
+```
+
+`compose.yaml` defines a fifth service, `restore`, which has no permanent container:
+the restore command creates a container for the time of 1 restore, then removes it ("The restore command").
+`docker compose run --rm backup`, followed by a command, creates a container in the same way,
+for 1 command of the backup script or 1 `influx` command ("Commands of the backup").
+This container has the network and the secrets of the backup container.
+
+**The data.**
+
+```
+volume collector_garden-reporter-influx-data      InfluxDB: measurements, users, tokens
+volume collector_garden-reporter-influx-config    InfluxDB: settings of the influx command of its container.
+                                                  On potager: with the first operator token, in clear text.
+                                                  Not in the archives
+volume collector_garden-reporter-grafana          Grafana: grafana.db (dashboards, users, data source)
+volume garden-collector                           collector: collector.yaml and water-web-config.yaml
+folder backups/                                   the archives
+```
+
+The first 3 volumes carry the name of the Compose project, `collector`. The volume `garden-collector` does not:
+`compose.yaml` declares it `external`, so Compose uses the volume of this exact name, and neither creates nor deletes it.
+`docker volume ls` also shows volumes with a name of 64 characters. They are empty: the image of the backup is built on the image
+of InfluxDB, which declares 2 volumes, so Docker creates 2 of them for each backup container. `docker compose down` leaves them behind.
+
+**The network.** InfluxDB, Grafana and the backup are on the network `collector_default`, which Compose creates.
+On it, the name of a service is the address of its container: the backup reaches InfluxDB at `http://influxdb:8086`.
+The collector uses the network of the server directly (`network_mode: host`):
+it listens on ports 8000 and 8087 of the server, and reaches InfluxDB at `http://localhost:8086`.
+
+- Grafana: <http://192.168.1.66:3000>, the dashboards.
+- InfluxDB: <http://192.168.1.66:8086>, its administration page. The data source of Grafana is set to this address.
+- Collector: <http://192.168.1.66:8000>, the state of the water controller and the watering schedule.
+  The water controller sends its reports to this port.
+- Port 8087: the serial port of the radio module over TCP, for the configuration tool of the XBee modules
+  ([README.md](README.md), "TCP Serial").
+
+**The files of `collector/`.**
+
+```
+compose.yaml                         the 5 services: image, version, ports, volumes, settings
+Dockerfile, Pipfile, Pipfile.lock    the image of the collector: Python and the Python libraries
+source/                              the code of the collector
+backup-service/                      the image of the backup: its Dockerfile, backup.sh and restore.sh
+secrets/                             the 2 tokens of InfluxDB and the Google sign-in of rclone. Not in git
+backups/                             the archives. Not in git
+collector.yaml                       the repository's copies of the 2 configuration files of the collector.
+water-web-config.yaml                Production reads its own, in a volume: "Configuration of the collector"
+test/                                the test instance
+```
+
+Type the commands of this document on the server, in `collector/`. There, `docker compose` reads `compose.yaml` and acts on production.
+In the commands, `<archive>` stands for the name of an archive: a file `garden-<date>_<time>.tar.gz`,
+for example `garden-2026-12-08_1838.tar.gz`.
+
+## Look at the state, stop, start
+
+```bash
+# List the containers of production. The column STATUS says "Up" for each of the 4
+docker compose ps
+# Show the log of the collector and follow it. Ctrl-C stops the display, not the collector.
+# The other services: influxdb, grafana, backup
+docker compose logs -f collector
+# Stop the 4 containers. The containers and the data stay on the server
+docker compose stop
+# Start the stopped containers again, unchanged
+docker compose start
+```
+
+`docker compose stop` and `docker compose start` do not apply a change of the files.
+`docker compose up -d` does, with or without `--build`: it is the command of a deployment, described in the next section.
+Never type `docker compose down -v`: it deletes the volumes of InfluxDB and Grafana, with all the measurements, without asking.
+
+`compose.yaml` sets `restart: always` for the 4 containers: Docker starts a container again when its program ends,
+and starts the 4 containers when the server boots, also the ones that you stopped
+([Docker documentation](https://docs.docker.com/engine/containers/start-containers-automatically/)).
+
+## Deploy a change
+
+To deploy is to make production match the files of `collector/`. The command is `docker compose up -d --build`:
+
+1. It builds the image of the collector and the image of the backup again, from the files.
+   Without `--build`, the command keeps the 2 images as they are.
+2. It compares each container with `compose.yaml` and with its image, and replaces the containers that differ.
+   A container that does not differ keeps running.
+3. It leaves the volumes as they are: the data stays.
+
+A deployment applies a change in `compose.yaml`, `Dockerfile`, `Pipfile`, `Pipfile.lock`, `source/` or `backup-service/`.
+It does not apply a change in `collector.yaml` or `water-web-config.yaml` (see "Configuration of the collector"),
+nor a change in a file of `secrets/` (see "Secrets").
+
+A deployment has 5 steps.
+
+**Step 1: change the files.**
+One exception: when the change concerns the service `backup` in `compose.yaml`, do step 2 first.
+The backup of step 2 reads `compose.yaml` as it is, and would already run with the change.
+
+**Step 2: make an archive of the data and put it aside.**
+The test instance of step 3 is loaded with this archive. It is also what you restore if the deployment damages the data ("Restore").
+
+```bash
+# Create the folder of the archives that are never deleted
+mkdir -p backups/keep
+# Make 1 backup now. Its line "created garden-<date>_<time>.tar.gz" gives the name of the new archive
+docker compose run --rm backup once
+# Move the new archive to backups/keep/
+mv backups/<archive> backups/keep/
+```
+
+**Step 3: test the change on the test instance.**
+Follow "Run the test instance" in [test/README.md](test/README.md). It ends with a decision: deploy, or do not deploy.
+
+**Step 4: deploy.**
+
+```bash
+# Build the 2 images again and replace the containers that differ from the files
+docker compose up -d --build
+```
+
+At its end, Compose shows `Started` for each container that it replaced, and `Running` for each container that it kept.
+
+**Step 5: check production.** Wait 20 minutes: each probe sends once every 15 minutes.
+
+```bash
+# List the containers. The column STATUS says "Up" for each of the 4
+docker compose ps
+# Show what the collector printed in the last 20 minutes
+docker compose logs --since 20m collector
+# Show the last lines of the log of the backup
+docker compose logs --tail 20 backup
+```
+
+In the log of the collector:
+
+- 1 or 2 lines `awakening end after sec:` for each probe that works: the collector received the probe.
+- A line `-- report !`: the collector received a report of the water controller.
+- No `Traceback`: this text is a Python error. After it, the collector can record nothing while its container stays `Up`.
+- No `Cant reach influx-db`: this text means that a measurement was not written to InfluxDB.
+  It can appear once in the first seconds after a deployment that replaced InfluxDB: InfluxDB was starting.
+
+In the log of the backup: no line with `ERROR`.
+If the deployment replaced the backup container, the container made a backup when it started: a line `created garden-<date>_<time>.tar.gz`.
+
+In Grafana, <http://192.168.1.66:3000>: the curves of a dashboard go on up to the present time.
+
+These checks cover what the test instance does not test: the hardware, the upload to Google Drive,
+and the lines of `compose.yaml` that the test instance replaces ("What the test instance does not check" in test/README.md).
+If a check fails, correct the change and do steps 3 to 5 again, or go back.
+When the checks are good, commit the change and push it: a new server is rebuilt from the repository and 1 archive.
+
+### A new version of InfluxDB or of Grafana
+
+A new version can convert the stored data when it starts, and the old version does not read converted data:
+
+- InfluxDB: "Attempting to start an older influxd binary with a BoltDB or SQLite file that has been migrated to a newer schema
+  will result in a startup error" ([InfluxDB documentation](https://docs.influxdata.com/influxdb/v2/install/upgrade/downgrade/)).
+- Grafana: "the older version reads the stale legacy tables and doesn't reflect changes made in unified storage.
+  To roll back, restore from the database backup you took before upgrading"
+  ([Grafana documentation](https://grafana.com/docs/grafana/latest/upgrade-guide/upgrade-v13/upgrade-v13.0/)).
+
+So the way back is a restore, and 3 things are added to the 5 steps:
+
+1. **In step 3**, follow "When the change is a new version of InfluxDB or of Grafana" in [test/README.md](test/README.md):
+   the test instance then converts a copy of the data, as production will.
+2. **Just before step 4**, make a second archive and move it to `backups/keep/`, with the last 2 commands of step 2.
+   The way back restores this archive: what production records after it is lost. Then count the values that InfluxDB holds:
+   ```bash
+   # Count all the values up to last midnight (00:00 UTC of today).
+   # Write down the number of the column _value
+   docker compose run --rm backup influx query --org potager-org \
+       'from(bucket:"potager-bucket") |> range(start: 0, stop: today()) |> group() |> count()'
+   ```
+3. **In step 5**, count again with the same command: the same number, or a larger one if midnight UTC has passed
+   between the 2 counts. The count stops at midnight so that the 2 numbers can be compared while the collector records.
+
+### Go back after a deployment
+
+**The change was not a new version of InfluxDB or of Grafana.**
+Put the files back as they were: `git restore <file>` for a change that is not committed, `git revert <commit>` for a committed one.
+Then deploy and check again: steps 4 and 5.
+
+**The change was a new version of InfluxDB or of Grafana.**
+You go back by restoring, on empty volumes, an archive made before the deployment:
+the second archive of "A new version of InfluxDB or of Grafana".
+An archive made after the deployment holds converted data, and the old version can refuse it.
+A restore replaces the data of InfluxDB, of Grafana and of the collector together, also when only 1 of the 2 versions changed.
+What changed in production after the archive is lost: the measurements, the changes made in Grafana,
+and the changes of `collector.yaml` and of the watering schedule.
+
+```bash
+# Check the archive: the command reads it to its end, then prints "archive readable"
+tar -tzf backups/keep/<archive> > /dev/null && echo "archive readable"
+```
+
+With an error in place of `archive readable`, stop here: the next commands delete the data of the new version.
+Check the archive of step 2 in the same way and use it, or stay with the new version.
+
+Put the files back as they were before the change. Then:
+
+```bash
+# Remove the 4 containers and the network. The volumes stay
+docker compose down
+# Delete the 3 volumes of InfluxDB and Grafana, which hold the converted data.
+# The volume garden-collector stays: the restore writes the 2 configuration files of the archive into it
+docker volume rm collector_garden-reporter-influx-data collector_garden-reporter-influx-config \
+    collector_garden-reporter-grafana
+# Build the 2 images again, from the files that you put back
+docker compose build
+# Start InfluxDB alone, in the old version, on empty volumes
+docker compose up -d influxdb
+# Restore the archive. The command asks: Replace ALL current data of production with <archive>? Type yes:
+docker compose run --rm restore keep/<archive>
+# Start Grafana, the collector and the backup
+docker compose up -d
+```
+
+"The restore command", in "Restore", gives the lines that the restore prints, and what to do with each error.
+Then check production as in step 5, and delete from `backups/` the archives made between the deployment and the way back:
+their names give the date and the time. They hold the data of the new version.
+
+## Configuration of the collector
+
+The collector has 2 configuration files. It reads them in the volume `garden-collector`, not in `collector/`:
+a deployment does not replace them.
+
+- `collector.yaml`: the probes and their calibration, the serial port, the address of InfluxDB. The collector reads it when it starts.
+- `water-web-config.yaml`: the watering schedule. The web page of the collector writes it.
+
+**Change `collector.yaml`.** `collector/collector.yaml` is the copy of the repository.
+The first command replaces it with the file of production. Commit it after the change.
+
+```bash
+# Copy the file of production from the volume to collector/. It replaces collector/collector.yaml
+docker cp garden-reporter-collector:/var/lib/garden-collector/collector.yaml collector.yaml
+# Edit collector.yaml, then copy it back to the volume
+docker cp collector.yaml garden-reporter-collector:/var/lib/garden-collector/collector.yaml
+# Restart the collector: it reads collector.yaml only when it starts
+docker compose restart collector
+# Show what the collector printed in the last minute. Type it right after the restart
+docker compose logs --since 1m collector
+```
+
+The log shows the new values in the line `Config: {...}`, and no `Traceback`.
+With a `Traceback`, the collector does not record: correct `collector.yaml`, then do the last 3 commands again.
+
+**Change the watering schedule.** Use the web page of the collector, <http://192.168.1.66:8000>.
+Do not copy `collector/water-web-config.yaml` to the volume of production: it would replace the watering schedule in use
+with the old one of the repository.
+
+## Backup
+
+All the data of production is on the disk of 1 server. The backup protects it against a failure of the disk or of the server,
+against a mistake that destroys data, and against a deployment that goes wrong.
+It keeps archives in 2 places: on the server, in `backups/`, where an archive is at hand for a restore;
+and on Google Drive, where the archives survive the server.
+
+### How it works
+
+The backup container runs the script `backup-service/backup.sh`. The script makes 1 backup when the container starts,
+then 1 backup 24 hours after the end of the previous one: the daily backup stays close to the hour at which the container last started.
+1 backup does 3 things:
+
+1. It writes 1 archive in `backups/`.
+2. It deletes the archives of `backups/` that the rule below no longer keeps.
+3. If the upload is on, it copies to Google Drive the archives of `backups/` that are not there yet,
+   and deletes on Google Drive the archives that the rule no longer keeps.
+
+A backup that worked writes these lines in the log of the backup container:
+
+```
+2026-12-08 18:38:15 created garden-2026-12-08_1838.tar.gz (4.4M)
+2026-12-08 18:38:15 Google Drive: off (no [gdrive] section in secrets/rclone.conf)
+```
+
+The second line gives the state of the upload: see "The upload to Google Drive".
+A line `deleted garden-<date>_<time>.tar.gz` names each archive that the backup deletes.
+
+A backup that failed writes lines with `ERROR`, the last one `ERROR: backup failed, next try in 24h`. Nothing else warns you:
+
+```bash
+# Search the log of the backup for failed backups. No output = no failure
+docker compose logs backup | grep ERROR
+```
+
+The lines before `backup failed` name the cause: InfluxDB did not answer, InfluxDB refused the operator token
+(`401 Unauthorized`), or the upload failed (see "The upload to Google Drive").
+Correct the cause, then restart the backup container, which makes 1 backup: `docker compose restart backup`.
+
+### What an archive holds
+
+```
+garden-2026-12-08_1838.tar.gz    the name gives the date and the time of the backup, Europe/Paris time
+  garden-2026-12-08_1838/
+    influxdb/                    InfluxDB: measurements, users, tokens. Made by "influx backup"
+    grafana.db                   Grafana: dashboards, users, data source. Made by "sqlite3 .backup"
+    collector/                   collector.yaml and water-web-config.yaml, from the volume garden-collector
+    secrets/                     the 3 files of secrets/, in clear text
+```
+
+On 2026-12-08 an archive was 4.4 MB, for 1.75 million values in InfluxDB.
+
+Whoever reads an archive has full access to InfluxDB and, with `rclone.conf`, to the archives on Google Drive.
+The script makes each archive readable by the owner of `backups/` only. Do not share the folder of Google Drive.
+
+### Which archives are kept
+
+The rule keeps the newest archive of each of the 7 most recent days that have an archive,
+of each of the 5 most recent weeks that have one, and of each of the 12 most recent months that have one.
+The backup deletes the others, in `backups/` and on Google Drive.
+1 archive can be the newest of its day, of its week and of its month at once:
+with 1 backup per day, the rule keeps 20 to 22 archives after 1 year, not 24.
+
+- When 2 archives are made on the same day, the older one is deleted.
+- The folder `backups/keep/` is outside the rule: the backup never deletes an archive that you move there,
+  and uploads nothing from there. If the upload is on, an archive was uploaded when it was made, before you moved it:
+  its copy on Google Drive follows the rule. Delete an archive of `keep/` yourself when you no longer need it:
+  each one holds the secrets.
+
+The rule and the interval are settings of the service `backup` in `compose.yaml`:
+`BACKUP_KEEP_DAILY`, `BACKUP_KEEP_WEEKLY`, `BACKUP_KEEP_MONTHLY`, `BACKUP_INTERVAL`. A deployment applies a change of them.
+
+### Commands of the backup
+
+```bash
+# Make 1 backup now
+docker compose run --rm backup once
+# List the archives of backups/, of backups/keep/ and of Google Drive
+docker compose run --rm backup list
+# Download 1 archive from Google Drive to backups/
+docker compose run --rm backup fetch <archive>
+# Run an influx command with the operator token of secrets/. This one lists the buckets
+docker compose run --rm backup influx bucket list --org potager-org
+```
+
+The `influx` command typed inside the InfluxDB container (`docker exec -it garden-reporter-influxdb influx`, in [README.md](README.md))
+uses its own copy of the first operator token. It stops working when that token is deleted ("Replace a token"),
+and it has no token on a new server. The last command above works in both cases.
+
+### The upload to Google Drive
+
+The backup uploads with [rclone](https://rclone.org/drive/), under your Google account, to the folder `garden-reporter-backups`
+of your Google Drive: the setting `GDRIVE_FOLDER` of the service `backup` in `compose.yaml`.
+The upload is off until you do the setup of [GOOGLE-DRIVE.md](GOOGLE-DRIVE.md), once.
+At each backup, the line `Google Drive:` of the log gives the state of the upload:
+
+- `Google Drive: off (no [gdrive] section in secrets/rclone.conf)`: the setup is not done. This is not an error.
+- `Google Drive: off (GDRIVE_FOLDER is empty)`: the setting is empty in `compose.yaml`.
+- `Google Drive: gdrive:garden-reporter-backups is up to date`: the upload worked.
+- `ERROR: upload to Google Drive failed; the archive stays on the server`, after the error lines of rclone:
+  Google did not answer, or the Google sign-in is expired or revoked.
+  If the next backups fail too, sign in again: "Sign in again" in [GOOGLE-DRIVE.md](GOOGLE-DRIVE.md).
+
+If the server is lost, you get the archives without it: with a browser, in the folder `garden-reporter-backups`
+of <https://drive.google.com>. The setup gives rclone the scope `drive.file`, and
+"Files created with this scope are visible in the web interface" ([rclone documentation](https://rclone.org/drive/#scopes)).
+
+## Restore
+
+A restore replaces the data of production with the content of 1 archive: all the data of InfluxDB (measurements, users, tokens),
+the database of Grafana, the 2 configuration files of the collector. It always replaces the 3 together.
+What changed in production after the archive is lost. A restore changes neither the files of `collector/` nor `secrets/`.
+It brings back the tokens that were valid when the archive was made: if you replaced them since then
+because somebody else knew them, replace them again after the restore ("Replace a token").
+
+To get 1 dashboard back, do not restore production. Load the archive into the test instance ("Run the test instance"
+in [test/README.md](test/README.md)), export the dashboard from the Grafana of the test instance, and import it in the Grafana of production
+([Grafana documentation](https://grafana.com/docs/grafana/latest/visualizations/dashboards/share-dashboards-panels/), "Export a dashboard as code").
+
+### The restore command
+
+`docker compose run --rm restore <archive>` runs the script `backup-service/restore.sh` in a new container.
+`<archive>` is a file of `backups/`. For a file of `backups/keep/`, write `keep/<archive>`.
+
+The script needs this state. Each procedure below produces it:
+
+- InfluxDB runs: the script loads the data through InfluxDB.
+- Grafana does not run: the script replaces the database file of Grafana, which a running Grafana holds open.
+  The script checks this.
+- The collector and the backup do not run: the collector would write into an InfluxDB that is being replaced,
+  and a backup would copy data that is half restored. The script does not check this.
+
+The script asks `Replace ALL current data of production with <archive>? Type yes:`.
+With another answer than `yes`, it prints `nothing changed` and changes nothing.
+A restore that worked prints these lines. On 2026-12-08 it took 21 seconds, for an archive of 4.4 MB.
+
+```
+2026/12/08 18:59:46 INFO: Restoring KV snapshot
+2026/12/08 18:59:54 INFO: Restoring SQL snapshot
+2026/12/08 18:59:54 INFO: Restoring TSM snapshot for shard 1         (about 120 lines like this one)
+InfluxDB restored
+Grafana database restored
+collector config restored
+Done: production now holds the data of <archive>
+```
+
+On an empty InfluxDB, a line `empty InfluxDB: initial setup done` comes first.
+When the operator token of the archive is not the one of `secrets/`, the restore also prints
+`WARN: Restoring KV snapshot overwrote the operator token` and
+`NOTE: secrets/influx_operator_token is not the operator token of this archive.`:
+InfluxDB now accepts the tokens of the archive, and "On the server that runs production" writes them into `secrets/`.
+
+The errors, and what to do:
+
+- `ERROR: no archive named <archive> in backups/`: the file is not in `backups/`,
+  or `keep/` is missing in front of its name. Nothing has changed.
+- `ERROR: the InfluxDB of production does not answer. It must run during a restore`: nothing has changed.
+  Start InfluxDB with `docker compose up -d influxdb`. If it does not start because its data is damaged,
+  restore on empty volumes: the last block of commands of "Go back after a deployment", with the files as they are.
+- `ERROR: the Grafana of production is running. Stop it first: docker compose stop grafana collector backup`:
+  run the command of the message. Nothing has changed.
+- An error of `tar` or `gzip`, before the first line `INFO: Restoring`: the archive is damaged. Nothing has changed.
+  Take another archive.
+- `DB contains record of unknown migration`: the archive was made by a newer version of InfluxDB than the one that runs,
+  which refuses it. Take an archive made before the newer version was deployed.
+- `401 Unauthorized`: InfluxDB does not accept the token of `secrets/influx_operator_token`.
+  This happens at a second run, when the first run already gave InfluxDB the tokens of the archive.
+  Write the 2 token files of the archive into `secrets/` with the `tar` command of "On the server that runs production",
+  then run the restore again.
+- Any other error, after the first line `INFO: Restoring`, stops the restore in its middle.
+  Production is then incomplete, and the archive is intact.
+  Run the same command again: a restore starts from the beginning and replaces everything.
+
+### On the server that runs production
+
+In the commands, `<archive>` is the archive to restore. `<new archive>` is the archive that `backup once` makes here:
+its line `created garden-<date>_<time>.tar.gz` gives the name.
+
+```bash
+# Move the archive to restore to backups/keep/, if it is in backups/.
+# The next command makes a backup, and a backup deletes the older archives of its day
+mkdir -p backups/keep
+mv backups/<archive> backups/keep/
+# Make an archive of the current data, and move it to backups/keep/ too: with it you can undo this restore.
+# If this backup fails because the data is damaged, go on without it
+docker compose run --rm backup once
+mv backups/<new archive> backups/keep/
+# Stop Grafana, the collector and the backup. InfluxDB keeps running
+docker compose stop grafana collector backup
+# Restore the archive. The command asks: Replace ALL current data of production with <archive>? Type yes:
+docker compose run --rm restore keep/<archive>
+```
+
+Go on when the restore has printed its last line, `Done: production now holds the data of <archive>`.
+Without this line, read the errors of "The restore command" first: the next command gives `secrets/` the tokens
+of the archive, and they are the right ones only when InfluxDB holds the data of the archive.
+After an error that changed nothing, you can also give up the restore: type only the last command below,
+which starts the 3 containers again.
+
+```bash
+# Write the 2 token files of the archive over the ones of secrets/. If they are the same, nothing changes.
+# After a restore, InfluxDB accepts the tokens of the archive, and only them
+tar -xzf backups/keep/<archive> --strip-components=1 --wildcards '*/secrets/influx_*'
+# Start the 3 stopped containers. The backup container makes 1 backup of the restored data
+docker compose start
+```
+
+Then check production as in step 5 of "Deploy a change".
+
+### On a new server
+
+The new server needs:
+
+- Docker, a clone of this repository, and the archive, copied to any folder of the new server.
+  If the old server is lost, the archive comes from Google Drive: see the end of "The upload to Google Drive".
+- The radio module, plugged in. Without `/dev/ttyUSB0`, Docker refuses to start the collector:
+  `error gathering device information while adding custom device "/dev/ttyUSB0"`.
+- The address 192.168.1.66. The water controller sends its reports to this address, and the data source of Grafana uses it.
+- A user with the UID 1000: check with `id -u`. With another UID, see the point about the UID in "Secrets".
+- No backup container running on the old server: 2 backups that upload to the same folder of Google Drive
+  delete each other's archives.
+
+```bash
+# Put the archive in backups/keep/. <path of the archive> is the place of the file on the new server,
+# with its name: for example ~/Downloads/garden-2026-12-08_1838.tar.gz
+mkdir -p backups/keep
+cp <path of the archive> backups/keep/
+# Create the folder secrets/ from the copy that the archive holds
+tar -xzf backups/keep/<archive> --strip-components=1 --wildcards '*/secrets'
+# Create the volume of the collector. compose.yaml declares it external, so Compose does not create it
+docker volume create garden-collector
+# Build the 2 images
+docker compose build
+# Start InfluxDB alone. It is empty: the restore sets it up
+docker compose up -d influxdb
+# Restore the archive. The command asks: Replace ALL current data of production with <archive>? Type yes:
+docker compose run --rm restore keep/<archive>
+# Start Grafana, the collector and the backup
+docker compose up -d
+```
+
+Then check production as in step 5 of "Deploy a change".
+
+## Secrets
+
+Production has 3 secrets, each in 1 file of the folder `secrets/`:
+
+```
+secrets/influx_token             an all-access token of InfluxDB: all rights in the organisation potager-org
+                                 The collector writes with it. The data source of Grafana reads with it
+secrets/influx_operator_token    the operator token of InfluxDB: its administrator token.
+                                 The backup and the restore use it
+secrets/rclone.conf              the Google sign-in of rclone, the tool that uploads. Empty file: no upload
+```
+
+`compose.yaml` gives each container the files that it needs, as read-only files `/run/secrets/<name>`:
+the collector gets `influx_token`, the restore gets `influx_operator_token`, the backup gets the 3 files and copies them into each archive.
+
+- InfluxDB keeps only a hash of each token and cannot show a token again:
+  "Because hashing prevents recovery of the original token string, replace lost tokens by creating a new token"
+  ([InfluxDB documentation](https://docs.influxdata.com/influxdb/v2/admin/tokens/#token-hashing)).
+- After a change in a file of `secrets/`, restart the containers that read it: `docker compose restart backup`,
+  and also `docker compose restart collector` for `influx_token`.
+- Do not delete or rename a file of `secrets/`: a container whose file is missing does not start.
+- The logins of Grafana and of the administration page of InfluxDB are not in `secrets/`:
+  Grafana and InfluxDB store them with their data, so every archive holds them.
+- The collector runs with the UID 1000, and Docker gives it `secrets/influx_token` with the rights that the file has on the server.
+  The file is readable by its owner only. So your user on the server must have the UID 1000: check with `id -u`.
+  With another UID, run `chmod 644 secrets/influx_token`.
+
+### Replace a token
+
+Replace the 2 tokens when somebody else may know them, for example when an archive got into other hands.
+An archive also holds `rclone.conf`: in that case, also do "Remove the access" in [GOOGLE-DRIVE.md](GOOGLE-DRIVE.md).
+
+The order is the same for both tokens: create the new token, write it into its file only if InfluxDB accepts it,
+restart the containers that read the file, check that they work, and only then delete the old token.
+The description of a new token ends with the date and the time of the clock of the server, which is in UTC:
+the list of the tokens then tells the new token from the old ones.
+
+**The operator token.**
+
+```bash
+# Create a second operator token, with the description "operator-<date>_<time>".
+# The shell keeps the token in the variable NEW and does not display it
+NEW=$(docker compose run --rm backup influx auth create --operator --org potager-org \
+      --description "operator-$(date +%F_%H%M)" --hide-headers | cut -f3)
+# Ask InfluxDB whether it accepts the new token, and write the token into its file only if it does.
+# The command prints "written" or "not written". With "not written", stop here: no file has changed
+curl -sf -o /dev/null -H "Authorization: Token $NEW" http://localhost:8086/api/v2/authorizations \
+    && echo "$NEW" > secrets/influx_operator_token && echo written || echo "not written"
+# Restart the backup container. It reads the new file and makes 1 backup
+docker compose restart backup
+# Wait 10 seconds, then show the log of this backup. A line "created garden-...": the new token works
+docker compose logs --since 2m backup
+```
+
+**The token of the collector.**
+
+```bash
+# Create a second token for the collector, with the description "collector-<date>_<time>"
+NEW=$(docker compose run --rm backup influx auth create --all-access --org potager-org \
+      --description "collector-$(date +%F_%H%M)" --hide-headers | cut -f3)
+# Write the token into its file only if InfluxDB accepts it: "written" or "not written", as above
+curl -sf -o /dev/null -H "Authorization: Token $NEW" http://localhost:8086/api/v2/buckets \
+    && echo "$NEW" > secrets/influx_token && echo written || echo "not written"
+# Restart the 2 containers that read this file
+docker compose restart collector backup
+```
+
+Grafana holds a copy of this token. In Grafana, open "Connections", "Data sources", `influxdb`.
+Paste the content of `secrets/influx_token` in the field "Token", then click "Save & test".
+Grafana answers `datasource is working`.
+
+Wait 20 minutes, then read the log of the collector as in step 5 of "Deploy a change":
+lines `awakening end after sec:`, and no `Cant reach influx-db`.
+
+**The old tokens.** Delete them when the backup, the collector and Grafana work with the new ones.
+In the list that the first command prints, an operator token is the line `potager's Token` or a line `operator-<date>_<time>`.
+A token of the collector is the line with an empty description or a line `collector-<date>_<time>`.
+Of each kind, keep the line with the newest date, which you just created. The other lines are the old tokens:
+`<ID of the old token>` stands for the first column of such a line.
+
+```bash
+# List the tokens: their ID and their description
+docker compose run --rm backup influx auth list | cut -f1,2
+# Delete 1 old token. Type this command once for each old token
+docker compose run --rm backup influx auth delete --id <ID of the old token>
+```
+
+## Versions
+
+The versions of InfluxDB, Grafana, rclone, Python and the Python libraries are written in files.
+To change a version, change its line, then follow "Deploy a change".
+
+```
+InfluxDB            compose.yaml                 image: influxdb:2.10.1
+                    backup-service/Dockerfile    FROM influxdb:2.10.1
+Grafana             compose.yaml                 image: grafana/grafana:13.3.2
+rclone              backup-service/Dockerfile    FROM rclone/rclone:1.76.0 AS rclone
+Python              Dockerfile                   FROM python:3.14.10-slim-trixie
+Python libraries    Pipfile.lock                 1 exact version per library
+```
+
+- **InfluxDB** is written in 2 files: the image of the backup is built on the image of InfluxDB,
+  so that the backup uses the `influx` command of the same version as InfluxDB. Change both lines together.
+  Read the [release notes](https://docs.influxdata.com/influxdb/v2/reference/release-notes/influxdb/) of the new version first.
+- **Grafana**: "Each minor release is supported for 9 months after its release date". The support of 13.3 ends on 2027-07-20
+  ([Grafana documentation](https://grafana.com/docs/grafana/latest/upgrade-guide/when-to-upgrade/)).
+  Read the [upgrade guide](https://grafana.com/docs/grafana/latest/upgrade-guide/) of the new version first.
+  Grafana installs some plugins by itself at its first start. `GF_PLUGINS_PREINSTALL_AUTO_UPDATE: "false"`, in `compose.yaml`,
+  stops it from updating them at each start
+  ([setting `preinstall_auto_update`](https://grafana.com/docs/grafana/latest/setup-grafana/configure-grafana/)).
+- **rclone**: the 2 `docker run` commands of [GOOGLE-DRIVE.md](GOOGLE-DRIVE.md) name the same image, `rclone/rclone:1.76.0`.
+  Change them together with the line of `backup-service/Dockerfile`.
+- **Python** 3.14 gets security fixes until 2030-10 ([Python documentation](https://devguide.python.org/versions/)).
+  The command at the end of this section names the same image: change it together with the line of `Dockerfile`.
+- **Python libraries.** `Pipfile` lists the libraries of the collector, without version. `Pipfile.lock` fixes the version of each one.
+  The command below writes `Pipfile.lock` again, with the newest versions. The new file is a change: test it and deploy it.
+- **Not fixed**: 2 tools that a build installs in the images, `pipenv` in the image of the collector and the `sqlite3` command
+  in the image of the backup. A build can install a newer version of them.
+
+```bash
+# Run pipenv in a container of the Python image of the collector, in the folder collector/.
+# --user: the new Pipfile.lock belongs to you. HOME=/tmp: pip needs a folder that it can write
+docker run --rm --user "$(id -u):$(id -g)" -e HOME=/tmp -v "$PWD":/w -w /w python:3.14.10-slim-trixie \
+    sh -c 'pip install -q pipenv && python -m pipenv lock'
+```

@@ -1,0 +1,62 @@
+# The differences between the test instance and production. See README.md in this folder.
+#
+# test/test.sh gives this file to 'docker compose' after compose.yaml: each value below replaces or completes
+# the value of compose.yaml. 'docker compose' typed alone reads compose.yaml only, never this file.
+#
+# The network and the volumes of InfluxDB and Grafana are not in this file: they get their own names
+# (garden-test_default, garden-test_garden-reporter-...) from the name of the Compose project, "garden-test",
+# which test/test.sh sets. This file changes the values that compose.yaml fixes whatever the project is:
+# the names of the containers, the ports, the radio module.
+# The paths start at collector/, the folder of compose.yaml.
+
+services:
+
+  influxdb:
+    container_name: garden-test-influxdb     # compose.yaml: garden-reporter-influxdb
+    ports: !override                         # replaces the list of compose.yaml. Without !override: 8086 and 18086
+      - '18086:8086'                         # compose.yaml: 8086
+
+  grafana:
+    container_name: garden-test-grafana      # compose.yaml: garden-reporter-grafana
+    ports: !override
+      - '13000:3000'                         # compose.yaml: 3000
+
+  collector:
+    image: garden-test-collector             # compose.yaml: garden-collector
+    container_name: garden-test-collector    # compose.yaml: garden-reporter-collector
+    network_mode: !reset null                # compose.yaml: host, the network of the server. Here: garden-test_default
+    devices: !reset []                       # compose.yaml: /dev/ttyUSB0, the radio module. Here: no device
+    ports:
+      - '18000:8000'                         # web page of the collector. Production: port 8000 of the server
+    volumes:
+      - ./test/mocks.py:/test/mocks.py:ro
+    # compose.yaml: no command, so the image runs the collector, source/collector.py.
+    # Here: mocks.py, the fake radio and the fake water controller. It starts source/collector.py itself
+    command: python -u /test/mocks.py
+
+  backup:
+    image: garden-test-backup                # compose.yaml: garden-backup
+    container_name: garden-test-backup       # compose.yaml: garden-reporter-backup
+    environment:
+      GDRIVE_FOLDER: ""                      # compose.yaml: garden-reporter-backups. Here: empty = no upload to Google Drive
+    volumes:
+      - ./test/backups:/backups              # compose.yaml: ./backups
+
+  restore:
+    image: garden-test-backup                # compose.yaml: garden-backup
+    # compose.yaml: restore.sh of backup-service/. Here: test/restore.sh. It runs the restore.sh of backup-service/,
+    # then gives the Grafana of the test instance the address of the InfluxDB of the test instance
+    entrypoint: /test/restore.sh
+    environment:                             # 2 words that restore.sh uses in its messages
+      INSTANCE: the test instance            # compose.yaml: not set, restore.sh then says "production"
+      COMPOSE: ./test/test.sh                # compose.yaml: not set, restore.sh then says "docker compose"
+    # The folder of the archives is not replaced here: as in compose.yaml, the restore reads ./backups,
+    # the archives of production, and gets the folder read-only
+    volumes:
+      - ./test/restore.sh:/test/restore.sh:ro
+
+volumes:
+  # compose.yaml: "external: true" = the volume garden-collector, whatever the project name.
+  # Here: a volume of the project, garden-test_garden-collector
+  garden-collector:
+    external: false

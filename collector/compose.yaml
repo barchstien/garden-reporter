@@ -1,10 +1,11 @@
+# InfluxDB, Grafana, collector, backup. Commands and settings: see OPERATIONS.md
+
 services:
 
   influxdb:
-    image: influxdb:2
+    image: influxdb:2.10.1
     container_name: garden-reporter-influxdb
     restart: always
-    env_file: ./env_file
     ports:
       - '8086:8086'
     volumes:
@@ -19,9 +20,13 @@ services:
         max-size: 50M
 
   grafana:
-    image: grafana/grafana
+    image: grafana/grafana:13.3.2
     container_name: garden-reporter-grafana
     restart: always
+    environment:
+      # Grafana installs some plugins by itself at its first start. "false": it does not update them at each start.
+      # Setting "preinstall_auto_update": https://grafana.com/docs/grafana/latest/setup-grafana/configure-grafana/
+      GF_PLUGINS_PREINSTALL_AUTO_UPDATE: "false"
     ports:
       - '3000:3000'
     volumes:
@@ -40,7 +45,11 @@ services:
       context: .
     container_name: garden-reporter-collector
     restart: always
-    env_file: ./env_file
+    environment:
+      ORG: potager-org                        # organisation and bucket of InfluxDB that the collector writes to
+      BUCKET: potager-bucket
+    secrets:
+      - influx_token
     network_mode: host
     devices:
       - /dev/ttyUSB0:/dev/ttyUSB0
@@ -55,6 +64,65 @@ services:
     logging:
       options:
         max-size: 50M
+
+  # Makes one archive per run in ./backups, uploads it to Google Drive, deletes old ones.
+  # No depends_on in backup and restore: with it, 'docker compose run backup' also recreates the service
+  # it depends on, when this file has a change that 'docker compose up -d' did not apply yet
+  backup:
+    image: garden-backup
+    build:
+      context: ./backup-service
+    container_name: garden-reporter-backup
+    restart: always
+    init: true
+    environment:
+      BACKUP_INTERVAL: 24h                    # time between two backups: 30m, 6h, 24h, 7d...
+      BACKUP_KEEP_DAILY: 7                    # keep the newest archive of each of the 7 most recent days that have one
+      BACKUP_KEEP_WEEKLY: 5                   # ... of each of the 5 most recent weeks that have one
+      BACKUP_KEEP_MONTHLY: 12                 # ... of each of the 12 most recent months that have one
+      GDRIVE_FOLDER: garden-reporter-backups  # folder in Google Drive; empty = no upload
+      TZ: Europe/Paris
+    secrets:                                  # all of them: the backup copies them into the archive
+      - influx_token
+      - influx_operator_token
+      - rclone.conf
+    volumes:
+      - garden-reporter-grafana:/data/grafana:ro
+      - garden-collector:/data/collector:ro
+      - ./backups:/backups
+    deploy:
+      resources:
+        limits:
+          memory: 1G
+    logging:
+      options:
+        max-size: 50M
+
+  # Not started by 'up'. Run it by hand: docker compose run --rm restore <archive>
+  restore:
+    image: garden-backup
+    build:
+      context: ./backup-service
+    profiles:
+      - restore
+    entrypoint: /usr/local/bin/restore.sh
+    environment:
+      TZ: Europe/Paris
+    secrets:
+      - influx_operator_token
+    volumes:
+      - garden-reporter-grafana:/data/grafana
+      - garden-collector:/data/collector
+      - ./backups:/backups:ro
+
+# The files of ./secrets. A service reads the ones it lists, as read-only files /run/secrets/<name>
+secrets:
+  influx_token:                               # all-access token of InfluxDB, for the collector
+    file: ./secrets/influx_token
+  influx_operator_token:                      # operator token of InfluxDB (its admin token), for backup and restore
+    file: ./secrets/influx_operator_token
+  rclone.conf:                                # Google sign-in of rclone. Empty file = no upload
+    file: ./secrets/rclone.conf
 
 volumes:
   garden-reporter-influx-data:
