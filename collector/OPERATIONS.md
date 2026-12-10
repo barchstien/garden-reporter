@@ -2,10 +2,6 @@
 
 This document describes what runs on the server `potager` for the garden, and how to operate it.
 
-> **Before the first use.** Production does not match this document yet: it runs older versions and has no backup container.
-> [UPGRADE.md](UPGRADE.md) brings it there, once. Until that upgrade is done, follow UPGRADE.md, and not "Deploy a change".
-> The last step of UPGRADE.md deletes this note.
-
 ## Purpose
 
 The garden has probes and a water controller.
@@ -399,9 +395,9 @@ docker compose run --rm backup fetch <archive>
 docker compose run --rm backup influx bucket list --org potager-org
 ```
 
-The `influx` command typed inside the InfluxDB container (`docker exec -it garden-reporter-influxdb influx`, in [README.md](README.md))
-uses its own copy of the first operator token. It stops working when that token is deleted ("Replace a token"),
-and it has no token on a new server. The last command above works in both cases.
+Prefer the last command to `docker exec -it garden-reporter-influxdb influx`: the `influx` command inside the InfluxDB container
+uses its own copy of the first operator token, in the volume `collector_garden-reporter-influx-config`.
+It stops working when that token is deleted ("Replace a token"), and it has no token on a new server.
 
 ### The upload to Google Drive
 
@@ -682,3 +678,19 @@ Python libraries    Pipfile.lock                 1 exact version per library
 docker run --rm --user "$(id -u):$(id -g)" -e HOME=/tmp -v "$PWD":/w -w /w python:3.14.10-slim-trixie \
     sh -c 'pip install -q pipenv && python -m pipenv lock'
 ```
+
+### Before 2026-12-10
+
+Until 2026-12-10, production was 3 containers without backup: InfluxDB 2.7.10, Grafana 11.2.0 and the collector on Python 3.10.
+`compose.yaml` fixed no version (`image: influxdb:2`, `image: grafana/grafana`), and the token of the collector
+was a variable of the file `env_file`. The upgrade to the versions above was rehearsed on the test instance,
+then done on production on 2026-12-10. The archives made just before it are in `backups/keep/`.
+Its procedure, `UPGRADE.md`, served once and is deleted: git holds it in commit `a5e9dca`.
+
+3 things of that time are still on the server. Delete them when you no longer need them:
+
+- `env_file`. Nothing reads it. Its lines `USERNAME` and `PASSWORD` are the login of the administration page of InfluxDB:
+  write them down first. Git ignores this file.
+- The 2 images of the old versions, `influxdb:2` (2.7.10) and `grafana/grafana:latest` (11.2.0):
+  `docker rmi influxdb:2 grafana/grafana:latest`.
+- `backup_influxdb/`, the folder of the old manual backups of InfluxDB. It holds tokens in clear text. Git ignores this folder.

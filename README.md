@@ -14,7 +14,7 @@ Xbee modules are configured to :
 ## UI and Configuration
  * Collector is configured via YAML, see [collector](/collector/) folder
  * Probes are configured when deployed, by uploading the profile (see profile*.xpro files)
- * Visulisation via Grafana
+ * Visualisation via Grafana
  * Water-control polls the set program every time it reports water flow
  * Water flow program is configured via web UI
 
@@ -22,23 +22,24 @@ Xbee modules are configured to :
 More doc about probe in [probe/](/probe)
 
 # Collector
-More doc about collector in [collector/](/collector)
+More doc about collector in [collector/](/collector).
+How the server is operated (deploy a change, backup, restore, test instance): [collector/OPERATIONS.md](/collector/OPERATIONS.md)
 
 # Water-control
 More doc about water-control in [water-control/](/water-control)
 
 # grafana-dashboards
-Collection of grafan dashboards, exported as JSON, [here](/grafana-dashboards)
+Collection of grafana dashboards, exported as JSON, [here](/grafana-dashboards)
 
 # resources
 Images and diagrams
 
 # IRL
-The system has been running as a prototype since autumn 2022. Thought, after 2 months, the deployed probes started to randomly block, ie not wake up anymore, until it was rebooted. It got fixed only after changing the sleep switch (mosfet) from low side to high side. Cutting the low side was leading some voltage values to go beyond Xbee specs.
+The system has been running as a prototype since autumn 2022. Though, after 2 months, the deployed probes started to randomly block, ie not wake up anymore, until it was rebooted. It got fixed only after changing the sleep switch (mosfet) from low side to high side. Cutting the low side was leading some voltage values to go beyond Xbee specs.
 
 The v2 probe have been running since early february 2023. Two other probes have been deployed in mid-february and mid-april 2023. As of end of july 2023, they all perform within nominal parameters.
 
-So far, I have used a COTS water programmer (jardibric PNR16). Which has been working fine. Thought it cannot be programmed to water at a chosen time, nor can it be easily triggered randomly without messing with the set program.
+So far, I have used a COTS water programmer (jardibric PNR16). Which has been working fine. Though it cannot be programmed to water at a chosen time, nor can it be easily triggered randomly without messing with the set program.
 
 Water flow is also measured using a mechanical water counter found in the local hardware store.
 

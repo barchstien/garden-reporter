@@ -31,13 +31,13 @@ Probes have unit specific characteristics which need to be stored at the collect
  - Soil moisture dry/water values. Those values change from probe to probe, even more with (home made) epoxy coating
  - xbee identifier
  - placement
- - ganeric comments (dates for commissioning of probe and batteries)
+ - generic comments (dates for commissioning of probe and batteries)
 
 ## Design
  - xbee usb module
  - low power fanless PC (ASUS Mini PC PN41)
  - influxdb storage
- - grafana visulisation
+ - grafana visualisation
  - python 3 (pipenv)
  - full yaml config
 
@@ -179,8 +179,4 @@ pipenv run python -u ./source/water_web_server.py
 ```
 
 ## influxdb
-Backup and restore: see [OPERATIONS.md](OPERATIONS.md)
-```bash
-# influx shell
-docker exec -it garden-reporter-influxdb influx
-```
+Backup, restore and the `influx` command: see [OPERATIONS.md](OPERATIONS.md), "Backup" and "Commands of the backup".

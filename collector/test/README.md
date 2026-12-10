@@ -1,16 +1,9 @@
 # Test instance
 
-> **Before the first use.** The upgrade of [UPGRADE.md](../UPGRADE.md) is not done yet. Until it is done, the folders `secrets/`
-> and `backups/` do not exist and no archive exists, so the commands of this document fail.
-> Start at the top of UPGRADE.md and follow it in order: its step 1 creates the 2 folders, its step 3 makes the first archive,
-> and its step 4 runs the test instance, with its own list of commands. The last step of UPGRADE.md deletes this note.
-
 ## Purpose
 
-**Production** is the 4 Docker containers that run on the server `potager` (192.168.1.66) for the garden, with their data:
-InfluxDB, Grafana, the collector and the backup container. [OPERATIONS.md](../OPERATIONS.md) describes them.
-The files of `collector/` define them. A change in these files reaches production when you **deploy** it:
-the command `docker compose up -d --build`, typed in `collector/`, replaces the containers that differ from the files.
+**Production** is the 4 Docker containers of the garden, with their data: InfluxDB, Grafana, the collector and the backup container.
+[OPERATIONS.md](../OPERATIONS.md) describes them, and how a change in the files of `collector/` is **deployed** to them.
 
 The **test instance** shows the result of a change before you deploy it. It is a second set of the same 4 containers,
 on the same server, made from the same files, and it holds a copy of the data of production.
@@ -164,10 +157,8 @@ docker compose run --rm backup once
 The command prints a line `created garden-<date>_<time>.tar.gz`: this is the name of the archive. The file is in the folder `backups/`.
 
 It is the only command of a test that starts with `docker compose`: it acts on production.
-It runs 1 more container for the time of the backup, and stops or replaces no container.
-It does what the backup container does once a day ("Backup" in OPERATIONS.md): it adds 1 archive to `backups/`,
-deletes the archives that the backup no longer keeps, among them an older archive of the same day,
-and uploads to Google Drive when the upload is turned on.
+It does what the backup container does once a day ("Backup" in OPERATIONS.md), in 1 more container that lives
+for the time of the backup. It also deletes an older archive of the same day.
 If your change concerns the service `backup` in `compose.yaml`, make the archive before you change the file:
 this command reads `compose.yaml` as it is.
 
@@ -283,6 +274,8 @@ When you no longer need the test instance, delete it:
 ```bash
 # Delete the containers, the volumes and the network of the test instance
 ./test/test.sh down -v
+# Delete the 2 images of the test instance. down -v leaves them
+docker rmi garden-test-collector garden-test-backup
 # Delete the archives that the backup container of the test instance made:
 # each one holds the files of secrets/ in clear text.
 # Type the path in full: backups/ alone is the folder of the archives of production
