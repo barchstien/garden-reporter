@@ -24,6 +24,7 @@ More doc about probe in [probe/](/probe)
 # Collector
 More doc about collector in [collector/](/collector).
 How the server is operated (deploy a change, backup, restore, test instance): [collector/OPERATIONS.md](/collector/OPERATIONS.md)
+The backup uploads its archives to Google Drive, under the Google application potager-backup: [privacy policy](PRIVACY.md)
 
 # Water-control
 More doc about water-control in [water-control/](/water-control)
