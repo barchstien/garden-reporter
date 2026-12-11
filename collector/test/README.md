@@ -2,16 +2,21 @@
 
 ## Purpose
 
-**Production** is the 4 Docker containers of the garden, with their data: InfluxDB, Grafana, the collector and the backup container.
-[OPERATIONS.md](../OPERATIONS.md) describes them, and how a change in the files of `collector/` is **deployed** to them.
+**Production** is the 6 Docker containers that run on the server, with their data. 4 of them work for the garden:
+InfluxDB, Grafana, the collector and the backup container. [OPERATIONS.md](../OPERATIONS.md) describes production,
+and how a change in the files of `collector/` is **deployed** to it.
 
-The **test instance** shows the result of a change before you deploy it. It is a second set of the same 4 containers,
-on the same server, made from the same files, and it holds a copy of the data of production.
+The **test instance** shows the result of a change of these 4 containers before you deploy it. It is a second set of the 4,
+on the same server, made from the same files, and it holds a copy of their data.
 Production keeps running during the test. The test changes nothing in its containers and nothing in its data.
+
+The test instance does not have the 2 other containers of production, Mosquitto and Zigbee2MQTT, which control
+the heat pumps of the house ([ZIGBEE.md](../ZIGBEE.md)). A second Zigbee2MQTT would use the Zigbee coordinator of production,
+the only one. And these 2 programs are not developed here: this repository holds only their configuration.
 
 A test has 4 steps. "Run the test instance" gives their commands.
 
-1. Make an **archive** of production: 1 file that holds all the data of production.
+1. Make an **archive**: 1 file that holds all the data of the 4 containers of the garden.
    The backup container makes 1 archive per day, and 1 command makes 1 at any time.
 2. Create the test instance, and load the archive into it.
 3. Check the result: the 4 containers run, the collector records, the backup container makes an archive, the dashboards show the data.
@@ -26,7 +31,8 @@ The test instance is also the way to look into an archive without restoring it i
 Compose creates it from `compose.yaml`, the file that a deployment reads, and builds the image of the collector and the image
 of the backup from the same files as a deployment. So the versions of InfluxDB, Grafana and Python, and the code,
 are the ones that you will deploy. A second file, `test/compose.test.yaml`, replaces the values that 2 sets of containers
-cannot share on 1 server. "How it is kept apart from production" lists them.
+cannot share on 1 server, and removes the services `mosquitto` and `zigbee2mqtt`.
+"How it is kept apart from production" lists these differences.
 
 **It holds the real data.** The service `restore` of `compose.yaml` loads 1 archive into the test instance:
 the measurements of InfluxDB, the database of Grafana with its dashboards and its users, and the configuration of the collector.
@@ -53,6 +59,8 @@ radio module, probes     water controller            test/mocks.py: fake radio, 
 
        BACKUP  -->  1 archive in backups/  ---- restore ---->  loaded into the 3 containers of the test instance
                                                              BACKUP  -->  archives in test/backups/
+
+       ZIGBEE2MQTT, MOSQUITTO: the heat pumps                (not in the test instance)
 ```
 
 ## How it is kept apart from production
@@ -79,7 +87,8 @@ What differs between the two:
                           production                             test instance
 
 containers                garden-reporter-influxdb, -grafana,    garden-test-influxdb, -grafana,
-                          -collector, -backup                    -collector, -backup
+                          -collector, -backup, -mosquitto,       -collector, -backup
+                          -zigbee2mqtt
 ports on the server       InfluxDB 8086, Grafana 3000,           InfluxDB 18086, Grafana 13000,
                           collector 8000 and 8087                collector 18000
 network                   collector_default, and the network     garden-test_default
@@ -97,6 +106,7 @@ address of InfluxDB       http://localhost:8086 (collector),     http://influxdb
 folder where the backup   backups/                               test/backups/
 container writes
 upload to Google Drive    when it is turned on                   never
+Mosquitto, Zigbee2MQTT    run                                    none: test/compose.test.yaml removes them
 ```
 
 The project name sets the network and the volumes of InfluxDB and of Grafana: Compose puts the project name in front of their names.
@@ -208,7 +218,7 @@ docker ps --format 'table {{.Names}}\t{{.Status}}'
 ```
 
 Each of the 4 containers `garden-test-...` shows `Up` and a few minutes, for example `Up 3 minutes`.
-Each container `garden-reporter-...` of production shows a time that starts before the test, for example `Up 3 days`:
+Each of the 6 containers `garden-reporter-...` shows a time that starts before the test, for example `Up 3 days`:
 the test did not restart it.
 A container that shows `Restarting` starts again and again: read its log with `./test/test.sh logs <service>`,
 where the service is `influxdb`, `grafana`, `collector` or `backup`.
@@ -333,6 +343,7 @@ To see the conversion on the test instance, load the archive under the old versi
    A deployment does not apply these 2 files either ("Configuration of the collector" in [OPERATIONS.md](../OPERATIONS.md)).
 5. **The conversion of the stored data by a new version of InfluxDB or of Grafana**,
    unless you follow "When the change is a new version of InfluxDB or of Grafana".
+6. **Mosquitto and Zigbee2MQTT**: the test instance does not have them. A change of them follows [ZIGBEE.md](../ZIGBEE.md).
 
 Points 1, 2 and 3 are checked on production, after the deployment: step 5 of "Deploy a change" in [OPERATIONS.md](../OPERATIONS.md).
 

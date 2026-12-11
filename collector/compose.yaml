@@ -1,4 +1,4 @@
-# InfluxDB, Grafana, collector, backup. Commands and settings: see OPERATIONS.md
+# The 6 containers of production, and the restore command: see OPERATIONS.md. Mosquitto and Zigbee2MQTT: see also ZIGBEE.md
 
 services:
 
@@ -114,6 +114,37 @@ services:
       - garden-reporter-grafana:/data/grafana
       - garden-collector:/data/collector
       - ./backups:/backups:ro
+
+  # The MQTT broker. The containers of this file reach it at mqtt://mosquitto:1883, web pages at ws://192.168.1.66:9001. See ZIGBEE.md
+  mosquitto:
+    image: eclipse-mosquitto:2.1.4-alpine
+    container_name: garden-reporter-mosquitto
+    restart: always
+    ports:
+      - '9883:9883'                           # web page of Mosquitto
+      - '9001:9001'                           # MQTT over WebSocket, for web pages, without login. Port 1883 is not published
+    volumes:
+      - ./mosquitto:/mosquitto/config:ro      # the folder of mosquitto.conf
+    logging:
+      options:
+        max-size: 50M
+
+  # Controls the 2 heat pumps of the house, through the Zigbee coordinator. See ZIGBEE.md
+  zigbee2mqtt:
+    image: ghcr.io/koenkk/zigbee2mqtt:2.14.4
+    container_name: garden-reporter-zigbee2mqtt
+    restart: always
+    depends_on:
+      - mosquitto
+    environment:
+      TZ: Europe/Paris
+    ports:
+      - '8080:8080'                           # web page of Zigbee2MQTT
+    volumes:
+      - ./zigbee2mqtt-data:/app/data          # its settings, the Zigbee network key, the paired devices. Not in git
+    logging:
+      options:
+        max-size: 50M
 
 # The files of ./secrets. A service reads the ones it lists, as read-only files /run/secrets/<name>
 secrets:

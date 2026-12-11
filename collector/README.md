@@ -89,7 +89,10 @@ pipenv run python3 ./source/serial_tcp_client.py
 What runs on the server, and how to operate it (deploy a change, back up and restore the data, secrets, versions): see [OPERATIONS.md](OPERATIONS.md)
 
 # Test instance
-A second set of the containers on the same server, to test a change before you deploy it: see [test/README.md](test/README.md)
+A second set of the collector, InfluxDB, Grafana and the backup on the same server, to test a change before you deploy it: see [test/README.md](test/README.md)
+
+# Zigbee2MQTT and Mosquitto
+The server also controls the 2 heat pumps of the house, with Zigbee2MQTT and Mosquitto, an MQTT broker: see [ZIGBEE.md](ZIGBEE.md)
 
 # Dev notes
 

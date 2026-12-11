@@ -11,3 +11,5 @@ collector/backups/
 collector/test/backups/
 # old manual InfluxDB backups: they contain API tokens in clear text
 collector/backup_influxdb/
+# Zigbee2MQTT: its data folder, and every copy of it, holds the Zigbee network key (see collector/ZIGBEE.md)
+collector/zigbee2mqtt-data*/

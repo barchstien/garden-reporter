@@ -6,7 +6,7 @@
 # The network and the volumes of InfluxDB and Grafana are not in this file: they get their own names
 # (garden-test_default, garden-test_garden-reporter-...) from the name of the Compose project, "garden-test",
 # which test/test.sh sets. This file changes the values that compose.yaml fixes whatever the project is:
-# the names of the containers, the ports, the radio module.
+# the names of the containers, the ports, the radio module. It also removes Mosquitto and Zigbee2MQTT.
 # The paths start at collector/, the folder of compose.yaml.
 
 services:
@@ -54,6 +54,14 @@ services:
     # the archives of production, and gets the folder read-only
     volumes:
       - ./test/restore.sh:/test/restore.sh:ro
+
+  # Mosquitto and Zigbee2MQTT are not in the test instance: a second Zigbee2MQTT would use the Zigbee coordinator
+  # of production, and these 2 programs have only their configuration in this repository. See "Purpose" in README.md.
+  # '!reset null' removes the service of compose.yaml: a command of test.sh that names it fails with "no such service".
+  # A new service of compose.yaml that has depends_on: [mosquitto] must be removed here too: without its line,
+  # the test instance is invalid. See "Connect a new program to Mosquitto" in ZIGBEE.md
+  mosquitto: !reset null                     # compose.yaml: the MQTT broker
+  zigbee2mqtt: !reset null                   # compose.yaml: Zigbee2MQTT
 
 volumes:
   # compose.yaml: "external: true" = the volume garden-collector, whatever the project name.
