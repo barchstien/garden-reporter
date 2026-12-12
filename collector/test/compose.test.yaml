@@ -41,6 +41,7 @@ services:
       GDRIVE_FOLDER: ""                      # compose.yaml: garden-reporter-backups. Here: empty = no upload to Google Drive
     volumes:
       - ./test/backups:/backups              # compose.yaml: ./backups
+      - zigbee2mqtt-data:/data/zigbee2mqtt   # compose.yaml: ./zigbee2mqtt-data, the folder of the Zigbee2MQTT of production
 
   restore:
     image: garden-test-backup                # compose.yaml: garden-backup
@@ -54,12 +55,13 @@ services:
     # the archives of production, and gets the folder read-only
     volumes:
       - ./test/restore.sh:/test/restore.sh:ro
+      # compose.yaml: ./zigbee2mqtt-data. Without this line, a restore in the test instance
+      # replaces the data of the Zigbee2MQTT of production
+      - zigbee2mqtt-data:/data/zigbee2mqtt
 
-  # Mosquitto and Zigbee2MQTT are not in the test instance: a second Zigbee2MQTT would use the Zigbee coordinator
-  # of production, and these 2 programs have only their configuration in this repository. See "Purpose" in README.md.
-  # '!reset null' removes the service of compose.yaml: a command of test.sh that names it fails with "no such service".
-  # A new service of compose.yaml that has depends_on: [mosquitto] must be removed here too: without its line,
-  # the test instance is invalid. See "Connect a new program to Mosquitto" in ZIGBEE.md
+  # Mosquitto and Zigbee2MQTT are removed from the test instance: a second Zigbee2MQTT would use the Zigbee coordinator
+  # of production ("Purpose" in README.md). A new service of compose.yaml that uses Mosquitto needs
+  # its own '!reset null' line here ("Connect a new program to Mosquitto" in ZIGBEE.md)
   mosquitto: !reset null                     # compose.yaml: the MQTT broker
   zigbee2mqtt: !reset null                   # compose.yaml: Zigbee2MQTT
 
@@ -68,3 +70,6 @@ volumes:
   # Here: a volume of the project, garden-test_garden-collector
   garden-collector:
     external: false
+  # The test instance has no Zigbee2MQTT. Its backup and its restore get this empty volume, garden-test_zigbee2mqtt-data,
+  # in place of the data folder of the Zigbee2MQTT of production
+  zigbee2mqtt-data:

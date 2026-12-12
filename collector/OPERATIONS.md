@@ -18,8 +18,11 @@ The server receives these measurements, stores them and displays them. 4 contain
 
 **For the house.** The house has 2 heat pumps, and the server controls them. 2 containers do this work:
 
-- **Zigbee2MQTT** talks to the heat pumps by radio: its web page shows their state and changes their settings;
-- **Mosquitto** is the message server that Zigbee2MQTT needs.
+- **Zigbee2MQTT** talks to the heat pumps through a Zigbee coordinator, a radio device on the home network:
+  its web page shows their state and changes their settings;
+- **Mosquitto** is the MQTT broker: the message server that Zigbee2MQTT needs.
+
+The backup container also copies the data of Zigbee2MQTT into each archive.
 
 This document calls these 6 containers, with their data, **production**. It describes what the 6 have in common,
 and the 4 containers of the garden in full. [ZIGBEE.md](ZIGBEE.md) describes Zigbee2MQTT and Mosquitto in full.
@@ -31,19 +34,19 @@ Production is operated with 6 rules.
 1. **The files of `collector/` define production.** `compose.yaml` defines the containers, and the 2 `Dockerfile` define
    the 2 images that are built on the server. A change in these files reaches the running containers when you deploy it, not before.
 2. **The versions are fixed in these files**: InfluxDB, Grafana, Mosquitto, Zigbee2MQTT, rclone, Python and the Python libraries
-   (see "Versions"). Docker never takes a newer one by itself. So the version that you test is the version that you deploy.
+   (see "Versions"). Docker never takes a newer one by itself: a version changes only when you change its line.
 3. **The data is outside the containers**, in Docker volumes and in the folders `backups/` and `zigbee2mqtt-data/`.
    A deployment replaces containers and keeps the data.
 4. **The secrets are not in git.** The tokens of InfluxDB and the Google sign-in are files of the folder `secrets/`:
-   each container gets the files that it needs, read-only. The secret of Zigbee2MQTT, the Zigbee network key, is in `zigbee2mqtt-data/`.
-5. **One archive holds all the data of the garden**: the data of InfluxDB, the database of Grafana,
-   the configuration of the collector and the files of `secrets/`. With this repository, it is enough to rebuild
-   the 4 containers of the garden on a new server. No archive holds `zigbee2mqtt-data/`, the data of Zigbee2MQTT.
-6. **A change is tested before it is deployed, and an archive is put aside before the deployment.**
-   The test runs on the test instance, a copy of the 4 containers of the garden on the same server: [test/README.md](test/README.md).
-   The archive is what you restore if the deployment damages the data.
-   The test instance does not have Mosquitto and Zigbee2MQTT: a change of them runs first on the real heat pumps
-   ("Approach" in [ZIGBEE.md](ZIGBEE.md)).
+   each container gets the files that it needs, read-only. The secret of Zigbee2MQTT is the Zigbee network key,
+   which encrypts its radio traffic with the heat pumps: it is in `zigbee2mqtt-data/`.
+5. **One archive holds all the data of production**: the data of InfluxDB, the database of Grafana,
+   the configuration of the collector, the files of `secrets/`, and the data folder of Zigbee2MQTT without its log files.
+   With this repository, it is enough to rebuild production on a new server.
+6. **A change of the 4 containers of the garden is tested before it is deployed, and an archive is put aside before the deployment.**
+   The test runs on the test instance, a second set of these 4 containers on the same server: [test/README.md](test/README.md).
+   The archive is what you restore if the deployment damages the data of the garden.
+   The test instance does not have Mosquitto and Zigbee2MQTT: "Approach" in [ZIGBEE.md](ZIGBEE.md) says what takes the place of the test.
 
 ## Architecture
 
@@ -60,7 +63,8 @@ Production is operated with 6 rules.
                       INFLUXDB <------ reads ------ GRAFANA <------ you, in a browser
 
                        BACKUP ------> backups/ ------> Google Drive
-                       copies InfluxDB, the database of Grafana and the configuration of the collector
+                       copies InfluxDB, the database of Grafana, the configuration of the collector
+                       and the data folder of Zigbee2MQTT
 
   2 heat pumps <--- Zigbee radio ---> Zigbee coordinator <--- home network ---> ZIGBEE2MQTT --- MQTT ---> MOSQUITTO
   the detail of this line: "Architecture" in ZIGBEE.md
@@ -96,14 +100,14 @@ volume collector_garden-reporter-grafana          Grafana: grafana.db (dashboard
 volume garden-collector                           collector: collector.yaml and water-web-config.yaml
 folder backups/                                   the archives
 folder zigbee2mqtt-data/                          Zigbee2MQTT: its settings, the Zigbee network key, the paired heat pumps.
-                                                  Not in the archives
+                                                  Its folder log/ is not in the archives
 ```
 
 The first 3 volumes carry the name of the Compose project, `collector`. The volume `garden-collector` does not:
 `compose.yaml` declares it `external`, so Compose uses the volume of this exact name, and neither creates nor deletes it.
 `docker volume ls` also shows volumes with a name of 64 characters. They are empty: the image of the backup is built on the image
 of InfluxDB, which declares 2 volumes, so Docker creates 2 of them for each backup container. The image of Mosquitto declares 2 volumes too,
-so Docker creates 2 empty ones for its container. `docker compose down` leaves them behind.
+so Docker creates 2 for its container: they stay empty, because Mosquitto keeps no data. `docker compose down` leaves them behind.
 
 **The network.** InfluxDB, Grafana, the backup, Mosquitto and Zigbee2MQTT are on the network `collector_default`,
 which Compose creates.
@@ -154,12 +158,12 @@ docker compose stop
 docker compose start
 ```
 
-Followed by names of services, `docker compose stop` and `docker compose start` act on these containers only:
-`docker compose stop grafana` stops Grafana, and the 5 others keep running.
-After each start of Zigbee2MQTT, do "Check that Zigbee2MQTT works" in [ZIGBEE.md](ZIGBEE.md).
+After a start, check 3 things. `docker compose ps` lists the 6 containers with `Up`.
+Zigbee2MQTT passes "Check that Zigbee2MQTT works" in [ZIGBEE.md](ZIGBEE.md).
+The collector records: check the points "In the log of the collector" in step 5 of "Deploy a change".
 
-`docker compose stop` and `docker compose start` do not apply a change of the files.
-`docker compose up -d` does, with or without `--build`: it is the command of a deployment, described in the next section.
+`docker compose stop` and `docker compose start` do not apply a change of `compose.yaml`, nor of the files that an image is built from.
+`docker compose up -d` does, with or without `--build`: it is the command of a deployment ("Deploy a change").
 Never type `docker compose down -v`: it deletes the volumes of InfluxDB and Grafana, with all the measurements, without asking.
 
 `compose.yaml` sets `restart: always` for every service except `restore`: Docker starts a container again when its program ends,
@@ -182,15 +186,16 @@ nor a change in a file of `secrets/` (see "Secrets"), nor a change in the config
 ("Stop, start, change the configuration" in [ZIGBEE.md](ZIGBEE.md)).
 
 A deployment has 5 steps. They are made for a change of the 4 containers of the garden.
-A change of the lines of `mosquitto` or `zigbee2mqtt` in `compose.yaml` follows "Change a version" in ZIGBEE.md instead:
-the archive of step 2 does not hold the data of these 2 containers, and the test instance of step 3 does not have them.
+A change of the lines of `mosquitto` or `zigbee2mqtt` in `compose.yaml` follows "Change a version" in [ZIGBEE.md](ZIGBEE.md) instead.
+Deploy such a change before another one: step 4 applies every change of `compose.yaml` that is not deployed yet,
+and Zigbee2MQTT would then start in a new version without the copy of `zigbee2mqtt-data/` that "Change a version" makes first.
 
 **Step 1: change the files.**
 One exception: when the change concerns the service `backup` in `compose.yaml`, do step 2 first.
 The backup of step 2 reads `compose.yaml` as it is, and would already run with the change.
 
-**Step 2: make an archive of the data and put it aside.**
-The test instance of step 3 is loaded with this archive. It is also what you restore if the deployment damages the data ("Restore").
+**Step 2: make an archive and put it aside.**
+The test instance of step 3 is loaded with this archive. It is also what you restore if the deployment damages the data of the garden ("Restore").
 
 ```bash
 # Create the folder of the archives that are never deleted
@@ -212,8 +217,7 @@ docker compose up -d --build
 ```
 
 At its end, Compose shows `Started` for each container that it replaced, and `Running` for each container that it kept.
-If it shows `Started` for `garden-reporter-zigbee2mqtt`, do "Check that Zigbee2MQTT works" in [ZIGBEE.md](ZIGBEE.md) now:
-this check reads the first 2 minutes of the log of Zigbee2MQTT.
+If it shows `Started` for `garden-reporter-zigbee2mqtt`, do "Check that Zigbee2MQTT works" in [ZIGBEE.md](ZIGBEE.md).
 
 **Step 5: check production.** Wait 20 minutes: each probe sends once every 15 minutes.
 
@@ -236,11 +240,13 @@ In the log of the collector:
 
 In the log of the backup: no line with `ERROR`.
 If the deployment replaced the backup container, the container made a backup when it started: a line `created garden-<date>_<time>.tar.gz`.
+`tar -tzf backups/<archive> | grep /zigbee2mqtt/` then lists the files of Zigbee2MQTT in this archive:
+`configuration.yaml`, `coordinator_backup.json`, `database.db` and `state.json`.
 
 In Grafana, <http://192.168.1.66:3000>: the curves of a dashboard go on up to the present time.
 
-These checks cover what the test instance does not test: the hardware, the upload to Google Drive,
-and the lines of `compose.yaml` that the test instance replaces ("What the test instance does not check" in test/README.md).
+These checks cover 3 things that the test instance does not check: the hardware, the upload to Google Drive,
+and the lines of `compose.yaml` that the test instance replaces (points 1 to 3 of "What the test instance does not check" in test/README.md).
 If a check fails, correct the change and do steps 3 to 5 again, or go back.
 When the checks are good, commit the change and push it: a new server is rebuilt from the repository ("On a new server").
 
@@ -259,7 +265,7 @@ So the way back is a restore, and 3 things are added to the 5 steps:
 1. **In step 3**, follow "When the change is a new version of InfluxDB or of Grafana" in [test/README.md](test/README.md):
    the test instance then converts a copy of the data, as production will.
 2. **Just before step 4**, make a second archive and move it to `backups/keep/`, with the last 2 commands of step 2.
-   The way back restores this archive: what production records after it is lost. Then count the values that InfluxDB holds:
+   The way back restores this archive: what the collector records after it is lost. Then count the values that InfluxDB holds:
    ```bash
    # Count all the values up to last midnight (00:00 UTC of today).
    # Write down the number of the column _value
@@ -279,9 +285,9 @@ Then deploy and check again: steps 4 and 5.
 You go back by restoring, on empty volumes, an archive made before the deployment:
 the second archive of "A new version of InfluxDB or of Grafana".
 An archive made after the deployment holds converted data, and the old version can refuse it.
-A restore replaces the data of InfluxDB, of Grafana and of the collector together, also when only 1 of the 2 versions changed.
-What changed in production after the archive is lost: the measurements, the changes made in Grafana,
-and the changes of `collector.yaml` and of the watering schedule.
+A restore replaces the data of InfluxDB, of Grafana, of the collector and of Zigbee2MQTT together,
+also when only 1 of the 2 versions changed. What changed after the archive is lost: the measurements, the changes made in Grafana,
+the changes of `collector.yaml` and of the watering schedule, and the changes made in Zigbee2MQTT.
 
 ```bash
 # Check the archive: the command reads it to its end, then prints "archive readable"
@@ -294,7 +300,8 @@ Check the archive of step 2 in the same way and use it, or stay with the new ver
 Put the files back as they were before the change. Then:
 
 ```bash
-# Remove the 6 containers and the network. The volumes stay
+# Remove the 6 containers and the network. The volumes and zigbee2mqtt-data/ stay.
+# Zigbee2MQTT is removed too: no command reaches the heat pumps until the last command of this block
 docker compose down
 # Delete the 3 volumes of InfluxDB and Grafana, which hold the converted data.
 # The volume garden-collector stays: the restore writes the 2 configuration files of the archive into it
@@ -311,7 +318,7 @@ docker compose up -d
 ```
 
 "The restore command", in "Restore", gives the lines that the restore prints, and what to do with each error.
-Right after the last command, do "Check that Zigbee2MQTT works" in [ZIGBEE.md](ZIGBEE.md). Then check production as in step 5.
+Then do "Check that Zigbee2MQTT works" in [ZIGBEE.md](ZIGBEE.md), and check production as in step 5.
 Delete from `backups/` the archives made between the deployment and the way back:
 their names give the date and the time. They hold the data of the new version.
 
@@ -346,7 +353,7 @@ with the old one of the repository.
 
 ## Backup
 
-All the data of production is on the disk of 1 server. The backup protects the data of the garden against a failure of the disk
+All the data of production is on the disk of 1 server. The backup protects it against a failure of the disk
 or of the server, against a mistake that destroys data, and against a deployment that goes wrong.
 It keeps archives in 2 places: on the server, in `backups/`, where an archive is at hand for a restore;
 and on Google Drive, where the archives survive the server.
@@ -371,6 +378,9 @@ A backup that worked writes these lines in the log of the backup container:
 
 The second line gives the state of the upload: see "The upload to Google Drive".
 A line `deleted garden-<date>_<time>.tar.gz` names each archive that the backup deletes.
+A line `Zigbee2MQTT: no configuration.yaml in zigbee2mqtt-data/, this archive holds no Zigbee2MQTT data` says that
+the backup found no data of Zigbee2MQTT to copy. The backup container reads the folder `zigbee2mqtt-data/` that existed
+when it started: each procedure of [ZIGBEE.md](ZIGBEE.md) that renames this folder ends with `docker compose restart backup`.
 
 A backup that failed writes lines with `ERROR`, the last one `ERROR: backup failed, next try in 24h`. Nothing else warns you:
 
@@ -391,13 +401,17 @@ garden-2026-12-08_1838.tar.gz    the name gives the date and the time of the bac
     influxdb/                    InfluxDB: measurements, users, tokens. Made by "influx backup"
     grafana.db                   Grafana: dashboards, users, data source. Made by "sqlite3 .backup"
     collector/                   collector.yaml and water-web-config.yaml, from the volume garden-collector
+    zigbee2mqtt/                 the files of zigbee2mqtt-data/, with the Zigbee network key in clear text.
+                                 Not its subfolders: log/, the log files of Zigbee2MQTT
     secrets/                     the 3 files of secrets/, in clear text
 ```
 
 On 2026-12-08 an archive was 4.4 MB, for 1.75 million values in InfluxDB.
-An archive does not hold `zigbee2mqtt-data/`, the data of Zigbee2MQTT: see "Limits" in [ZIGBEE.md](ZIGBEE.md).
+An archive made before the backup copied `zigbee2mqtt-data/` has no folder `zigbee2mqtt/`.
+`tar -tzf backups/<archive> | grep /zigbee2mqtt/` lists the files of Zigbee2MQTT that an archive holds, and prints nothing for such an archive.
 
-Whoever reads an archive has full access to InfluxDB and, with `rclone.conf`, to the archives on Google Drive.
+Whoever reads an archive has full access to InfluxDB and, with `rclone.conf`, to the archives on Google Drive,
+and knows the Zigbee network key, which encrypts the radio traffic with the heat pumps.
 The script makes each archive readable by the owner of `backups/` only. Do not share the folder of Google Drive.
 
 ### Which archives are kept
@@ -454,14 +468,15 @@ of <https://drive.google.com>. The setup gives rclone the scope `drive.file`, an
 
 ## Restore
 
-A restore replaces the data of the garden with the content of 1 archive: all the data of InfluxDB (measurements, users, tokens),
-the database of Grafana, the 2 configuration files of the collector. It always replaces the 3 together.
-What changed in them after the archive is lost. A restore changes neither the files of `collector/` nor `secrets/`,
-and nothing of Mosquitto and Zigbee2MQTT: in the messages of the restore, `production` stands for the data of the garden.
+A restore replaces the data of production with the content of 1 archive: all the data of InfluxDB (measurements, users, tokens),
+the database of Grafana, the 2 configuration files of the collector, and the files of `zigbee2mqtt-data/` that the archive holds.
+It replaces the 4 together, except `zigbee2mqtt-data/` in the 2 cases of "The restore command".
+What changed in them after the archive is lost.
+A restore changes nothing else: neither `secrets/`, nor the files of the repository, nor the log files of Zigbee2MQTT.
 It brings back the tokens that were valid when the archive was made: if you replaced them since then
 because somebody else knew them, replace them again after the restore ("Replace a token").
 
-To get 1 dashboard back, do not restore production. Load the archive into the test instance ("Run the test instance"
+To get 1 dashboard back, do not run a restore: it replaces all the data of production. Load the archive into the test instance ("Run the test instance"
 in [test/README.md](test/README.md)), export the dashboard from the Grafana of the test instance, and import it in the Grafana of production
 ([Grafana documentation](https://grafana.com/docs/grafana/latest/visualizations/dashboards/share-dashboards-panels/), "Export a dashboard as code").
 
@@ -475,6 +490,8 @@ The script needs this state. Each procedure below produces it:
 - InfluxDB runs: the script loads the data through InfluxDB.
 - Grafana does not run: the script replaces the database file of Grafana, which a running Grafana holds open.
   The script checks this.
+- Zigbee2MQTT does not run: it writes its files while it runs, and would overwrite the restored ones
+  ("Stop, start, change the configuration" in [ZIGBEE.md](ZIGBEE.md)). The script checks this.
 - The collector and the backup do not run: the collector would write into an InfluxDB that is being replaced,
   and a backup would copy data that is half restored. The script does not check this.
 
@@ -489,6 +506,7 @@ A restore that worked prints these lines. On 2026-12-08 it took 21 seconds, for 
 InfluxDB restored
 Grafana database restored
 collector config restored
+Zigbee2MQTT data restored
 Done: production now holds the data of <archive>
 ```
 
@@ -497,6 +515,16 @@ When the operator token of the archive is not the one of `secrets/`, the restore
 `WARN: Restoring KV snapshot overwrote the operator token` and
 `NOTE: secrets/influx_operator_token is not the operator token of this archive.`:
 InfluxDB now accepts the tokens of the archive, and "On the server that runs production" writes them into `secrets/`.
+
+In 2 cases the restore leaves `zigbee2mqtt-data/` as it is, and prints another line in place of `Zigbee2MQTT data restored`:
+
+- `NOTE: this archive holds no Zigbee2MQTT data. zigbee2mqtt-data/ is unchanged`: the archive has no folder `zigbee2mqtt/`
+  ("What an archive holds").
+- `WARN: Zigbee2MQTT data NOT restored: the archive holds another Zigbee network than zigbee2mqtt-data/`:
+  `network_key`, `pan_id` or `ext_pan_id` is not the same in the `configuration.yaml` of the archive and in the one of the folder.
+  The archive was made before the heat pumps were paired again on a new Zigbee network
+  ("When `zigbee2mqtt-data/` is lost" in [ZIGBEE.md](ZIGBEE.md)). The coordinator and the heat pumps are on the network of the folder:
+  with the files of the archive, both heat pumps would have to be paired again.
 
 The errors, and what to do:
 
@@ -507,6 +535,8 @@ The errors, and what to do:
   restore on empty volumes: the last block of commands of "Go back after a deployment", with the files as they are.
 - `ERROR: the Grafana of production is running. Stop it first: docker compose stop grafana collector backup`:
   run the command of the message. Nothing has changed.
+- `ERROR: the Zigbee2MQTT of production is running. Stop it first: docker compose stop zigbee2mqtt`:
+  run the command of the message. Nothing has changed.
 - An error of `tar` or `gzip`, before the first line `INFO: Restoring`: the archive is damaged. Nothing has changed.
   Take another archive.
 - `DB contains record of unknown migration`: the archive was made by a newer version of InfluxDB than the one that runs,
@@ -516,7 +546,7 @@ The errors, and what to do:
   Write the 2 token files of the archive into `secrets/` with the `tar` command of "On the server that runs production",
   then run the restore again.
 - Any other error, after the first line `INFO: Restoring`, stops the restore in its middle.
-  The data of the garden is then incomplete, and the archive is intact.
+  The data of production is then incomplete, and the archive is intact.
   Run the same command again: a restore starts from the beginning and replaces everything.
 
 ### On the server that runs production
@@ -533,8 +563,9 @@ mv backups/<archive> backups/keep/
 # If this backup fails because the data is damaged, go on without it
 docker compose run --rm backup once
 mv backups/<new archive> backups/keep/
-# Stop Grafana, the collector and the backup. InfluxDB, Mosquitto and Zigbee2MQTT keep running
-docker compose stop grafana collector backup
+# Stop Grafana, the collector, the backup and Zigbee2MQTT. InfluxDB and Mosquitto keep running.
+# No command reaches the heat pumps until Zigbee2MQTT starts again, with the last command of this procedure
+docker compose stop grafana collector backup zigbee2mqtt
 # Restore the archive. The command asks: Replace ALL current data of production with <archive>? Type yes:
 docker compose run --rm restore keep/<archive>
 ```
@@ -543,17 +574,17 @@ Go on when the restore has printed its last line, `Done: production now holds th
 Without this line, read the errors of "The restore command" first: the next command gives `secrets/` the tokens
 of the archive, and they are the right ones only when InfluxDB holds the data of the archive.
 After an error that changed nothing, you can also give up the restore: type only the last command below,
-which starts the 3 containers again.
+which starts the 4 containers again.
 
 ```bash
 # Write the 2 token files of the archive over the ones of secrets/. If they are the same, nothing changes.
 # After a restore, InfluxDB accepts the tokens of the archive, and only them
 tar -xzf backups/keep/<archive> --strip-components=1 --wildcards '*/secrets/influx_*'
-# Start the 3 stopped containers. The backup container makes 1 backup of the restored data
-docker compose start grafana collector backup
+# Start the 4 stopped containers. The backup container makes 1 backup of the restored data
+docker compose start grafana collector backup zigbee2mqtt
 ```
 
-Then check production as in step 5 of "Deploy a change".
+Then do "Check that Zigbee2MQTT works" in [ZIGBEE.md](ZIGBEE.md), and check production as in step 5 of "Deploy a change".
 
 ### On a new server
 
@@ -565,10 +596,10 @@ The new server needs:
   `error gathering device information while adding custom device "/dev/ttyUSB0"`.
 - The address 192.168.1.66. The water controller sends its reports to this address, and the data source of Grafana uses it.
 - A user with the UID 1000: check with `id -u`. With another UID, see the point about the UID in "Secrets".
-- No backup container running on the old server: 2 backups that upload to the same folder of Google Drive
+- No backup container running on the old server: 2 backup containers that upload to the same folder of Google Drive
   delete each other's archives.
-- No Zigbee2MQTT running on the old server: 2 Zigbee2MQTT would use the same Zigbee coordinator.
-  Remove its container there with `docker compose rm --stop --force zigbee2mqtt`.
+- For Zigbee2MQTT: an archive that holds the folder `zigbee2mqtt/` ("What an archive holds").
+  With an archive without it, "Start on a new server" in [ZIGBEE.md](ZIGBEE.md) says how to go on.
 
 ```bash
 # Put the archive in backups/keep/. <path of the archive> is the place of the file on the new server,
@@ -589,8 +620,8 @@ docker compose run --rm restore keep/<archive>
 docker compose up -d grafana collector backup
 ```
 
-Then check production as in step 5 of "Deploy a change". At this point, `docker compose ps` lists 4 containers.
-Mosquitto and Zigbee2MQTT come last: follow "Start on a new server" in [ZIGBEE.md](ZIGBEE.md).
+Then check the 4 containers of the garden as in step 5 of "Deploy a change": at this point, `docker compose ps` lists these 4 only.
+Mosquitto and Zigbee2MQTT, the 2 other containers of production, come last: follow "Start on a new server" in [ZIGBEE.md](ZIGBEE.md).
 
 ## Secrets
 
@@ -615,8 +646,8 @@ the collector gets `influx_token`, the restore gets `influx_operator_token`, the
 - Do not delete or rename a file of `secrets/`: a container whose file is missing does not start.
 - The logins of Grafana and of the administration page of InfluxDB are not in `secrets/`:
   Grafana and InfluxDB store them with their data, so every archive holds them.
-- The secret of Zigbee2MQTT, the Zigbee network key, is not in `secrets/` either: Zigbee2MQTT keeps it in `zigbee2mqtt-data/`,
-  and no archive holds it ([ZIGBEE.md](ZIGBEE.md)).
+- The Zigbee network key, the secret of Zigbee2MQTT, is not in `secrets/` either: it is in `zigbee2mqtt-data/`,
+  and in every archive that holds this folder ([ZIGBEE.md](ZIGBEE.md)).
 - The collector runs with the UID 1000, and Docker gives it `secrets/influx_token` with the rights that the file has on the server.
   The file is readable by its owner only. So your user on the server must have the UID 1000: check with `id -u`.
   With another UID, run `chmod 644 secrets/influx_token`.
@@ -625,6 +656,8 @@ the collector gets `influx_token`, the restore gets `influx_operator_token`, the
 
 Replace the 2 tokens when somebody else may know them, for example when an archive got into other hands.
 An archive also holds `rclone.conf`: in that case, also do "Remove the access" in [GOOGLE-DRIVE.md](GOOGLE-DRIVE.md).
+And it holds the Zigbee network key: a new key needs a new Zigbee network, on which both heat pumps are paired again
+("When `zigbee2mqtt-data/` is lost" in [ZIGBEE.md](ZIGBEE.md)).
 
 The order is the same for both tokens: create the new token, write it into its file only if InfluxDB accepts it,
 restart the containers that read the file, check that they work, and only then delete the old token.
@@ -683,9 +716,8 @@ docker compose run --rm backup influx auth delete --id <ID of the old token>
 
 ## Versions
 
-The versions of InfluxDB, Grafana, Mosquitto, Zigbee2MQTT, rclone, Python and the Python libraries are written in files.
-To change a version, change its line, then follow "Deploy a change".
-For Mosquitto and Zigbee2MQTT, follow "Change a version" in [ZIGBEE.md](ZIGBEE.md) instead.
+Each version is written in the file and the line that this table gives. To change a version, change its line, then follow
+"Deploy a change". For Mosquitto and Zigbee2MQTT, follow "Change a version" in [ZIGBEE.md](ZIGBEE.md) instead.
 
 ```
 InfluxDB            compose.yaml                 image: influxdb:2.10.1
@@ -727,14 +759,13 @@ docker run --rm --user "$(id -u):$(id -g)" -e HOME=/tmp -v "$PWD":/w -w /w pytho
 
 Until 2026-12-10, production was 3 containers without backup: InfluxDB 2.7.10, Grafana 11.2.0 and the collector on Python 3.10.
 `compose.yaml` fixed no version (`image: influxdb:2`, `image: grafana/grafana`), and the token of the collector
-was a variable of the file `env_file`. The upgrade to the versions above was rehearsed on the test instance,
-then done on production on 2026-12-10. The archives made just before it are in `backups/keep/`.
-Its procedure, `UPGRADE.md`, served once and is deleted: git holds it in commit `a5e9dca`.
+was a variable of the file `env_file`. The upgrade to the versions of InfluxDB, Grafana and Python above was rehearsed
+on the test instance, then done on production on 2026-12-10. The archives made just before it are in `backups/keep/`.
+The procedure of this upgrade, `UPGRADE.md`, served once and is deleted: git holds it in commit `a5e9dca`.
+Mosquitto and Zigbee2MQTT were added on 2026-12-11.
 
-3 things of that time are still on the server. Delete them when you no longer need them:
+2 things of that time are still on the server. Delete them when you no longer need them:
 
-- `env_file`. Nothing reads it. Its lines `USERNAME` and `PASSWORD` are the login of the administration page of InfluxDB:
-  write them down first. Git ignores this file.
 - The 2 images of the old versions, `influxdb:2` (2.7.10) and `grafana/grafana:latest` (11.2.0):
   `docker rmi influxdb:2 grafana/grafana:latest`.
 - `backup_influxdb/`, the folder of the old manual backups of InfluxDB. It holds tokens in clear text. Git ignores this folder.

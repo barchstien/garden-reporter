@@ -1,10 +1,11 @@
 #!/bin/bash
 # Replaces the current data with the content of one archive:
-# InfluxDB (everything), Grafana's database, the collector's config files.
+# InfluxDB (everything), Grafana's database, the collector's config files, the data folder of Zigbee2MQTT.
 #
 #   restore.sh <archive name or path> [--yes]
 #
-# InfluxDB must be running; Grafana, the collector and the backup must be stopped. See OPERATIONS.md, "Restore"
+# InfluxDB must be running; Grafana, the collector, the backup and Zigbee2MQTT must be stopped.
+# See OPERATIONS.md, "Restore"
 set -euo pipefail
 
 : "${INFLUX_HOST:=http://influxdb:8086}"
@@ -29,6 +30,10 @@ done
 # a running container answers to its service name; a stopped one does not
 if getent hosts grafana >/dev/null; then
     echo "ERROR: the Grafana of $INSTANCE is running. Stop it first: $COMPOSE stop grafana collector backup"; exit 1
+fi
+# Zigbee2MQTT writes its files while it runs and when it stops: it would overwrite the restored ones
+if getent hosts zigbee2mqtt >/dev/null; then
+    echo "ERROR: the Zigbee2MQTT of $INSTANCE is running. Stop it first: $COMPOSE stop zigbee2mqtt"; exit 1
 fi
 
 if [ "${2:-}" != --yes ]; then
@@ -67,6 +72,33 @@ echo "Grafana database restored"
 cp "$src"/collector/*.yaml /data/collector/
 chown 1000:1000 /data/collector /data/collector/*.yaml   # user 'garden' of the collector image
 echo "collector config restored"
+
+# The lines of configuration.yaml that define the Zigbee network: its key and its 2 identifiers
+zigbee_network() {
+    awk '/^advanced:/ {a = 1; next}
+         a && /^[^ #]/ {a = 0}
+         a && /^  [a-z_]+:/ {k = ($1 == "network_key:" || $1 == "pan_id:" || $1 == "ext_pan_id:")}
+         a && k' "$1"
+}
+# An archive made before the backup copied this folder does not hold it
+if [ -d "$src/zigbee2mqtt" ]; then
+    if [ -f /data/zigbee2mqtt/configuration.yaml ] \
+       && [ "$(zigbee_network /data/zigbee2mqtt/configuration.yaml)" != "$(zigbee_network "$src/zigbee2mqtt/configuration.yaml")" ]; then
+        # The coordinator holds the network of the folder in use. With the files of the archive, Zigbee2MQTT
+        # would create a new network on it, and every device would have to be paired again
+        echo "WARN: Zigbee2MQTT data NOT restored: the archive holds another Zigbee network than zigbee2mqtt-data/"
+    else
+        # The folder holds the Zigbee network key. On a new server Docker just created it, owned by root and open to all.
+        # The folder and its files go to the user of the server, who edits configuration.yaml: the owner of ./backups
+        owner=$(stat -c %u /backups) group=$(stat -c %g /backups)
+        install -o "$owner" -g "$group" -m 644 "$src"/zigbee2mqtt/* /data/zigbee2mqtt/
+        chown "$owner:$group" /data/zigbee2mqtt
+        chmod 700 /data/zigbee2mqtt
+        echo "Zigbee2MQTT data restored"
+    fi
+else
+    echo "NOTE: this archive holds no Zigbee2MQTT data. zigbee2mqtt-data/ is unchanged"
+fi
 
 if [ "$archive_token" != "$INFLUX_TOKEN" ]; then
     echo "NOTE: secrets/influx_operator_token is not the operator token of this archive."

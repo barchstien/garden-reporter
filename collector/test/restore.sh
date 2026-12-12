@@ -3,7 +3,7 @@
 # test/compose.test.yaml runs this script in the service restore, in place of backup-service/restore.sh.
 # It runs the restore script of production, then changes 1 setting of Grafana.
 
-# 1. The restore script of production, unchanged: it loads the archive into InfluxDB, Grafana and the collector
+# 1. The restore script of production, unchanged: it loads the archive into the test instance
 /usr/local/bin/restore.sh "$@" || exit 1
 
 # 2. The address of InfluxDB that Grafana uses.

@@ -9,28 +9,31 @@ production as a whole: the server `potager` (192.168.1.66), the 4 other containe
 Zigbee is a radio protocol for home devices that use little power. Each of the 2 heat pumps of the house has a Zigbee module,
 the Atlantic Group `GW003-AS-IN-TE-FC` ([its page](https://www.zigbee2mqtt.io/devices/GW003-AS-IN-TE-FC.html)).
 A Zigbee network has 1 coordinator: the radio that creates the network. Pairing a device makes it join the network:
-the device receives the network key, which encrypts the radio traffic. Here the coordinator is a network device at 192.168.1.70.
+the device receives the network key, which encrypts the radio traffic. Here the coordinator is a device on the home network,
+at 192.168.1.70: it is not plugged into the server, and Zigbee2MQTT reaches it over TCP.
 
 Zigbee2MQTT talks to the heat pumps through the coordinator. Its web page, which Zigbee2MQTT calls the frontend,
 shows each heat pump with its state, and changes its settings.
 
-MQTT is a protocol for messages between programs: a program publishes a message to a server, the broker,
-and the broker passes it on to the programs that subscribed to it. Mosquitto is an MQTT broker.
+MQTT is a protocol for messages between programs: a program publishes a message under a name, the topic, to a server,
+the broker, and the broker passes the message on to the programs that subscribed to this topic. Mosquitto is an MQTT broker.
 Zigbee2MQTT publishes the state of the heat pumps to Mosquitto, and takes commands for them from it.
 No other service of `compose.yaml` uses Mosquitto: it runs because "Zigbee2MQTT requires a MQTT-Server connection to operate"
 ([Zigbee2MQTT documentation](https://www.zigbee2mqtt.io/guide/configuration/mqtt.html)).
+Mosquitto keeps nothing on disk: `mosquitto/mosquitto.conf` does not turn on `persistence`.
 
 ## Approach
 
-These 2 containers follow the rules of production ("Approach" in OPERATIONS.md): `compose.yaml` defines them and fixes
-their versions, and their data is outside the containers. 2 more rules are specific to them.
+Rules 1 to 5 of production ("Approach" in OPERATIONS.md) hold for these 2 containers as for the 4 others.
+Rule 6, the test before a deployment, covers the 4 containers of the garden only. These 2 containers have 2 rules of their own.
 
 1. **The folder `zigbee2mqtt-data/` holds all that Zigbee2MQTT knows**: its settings, the Zigbee network key
    and the paired heat pumps. With it, Zigbee2MQTT finds the heat pumps again at each start, also on another server.
-   Without it, the heat pumps must be paired again. The archives of the backup do not hold this folder ("Limits").
-2. **A change runs first on the real heat pumps**: the test instance does not have these 2 containers
-   ([test/README.md](test/README.md), "Purpose"). So each start of Zigbee2MQTT is followed by a check
-   ("Check that Zigbee2MQTT works"), and a new version starts with a copy of `zigbee2mqtt-data/`: the copy is the way back.
+   Without it, the heat pumps must be paired again. The backup copies it into each archive, without `log/`.
+2. **A change of these 2 containers is not tested before it reaches the real heat pumps.** The test instance,
+   a second set of the 4 containers of the garden, has neither Mosquitto nor Zigbee2MQTT ("Purpose" in [test/README.md](test/README.md)).
+   2 measures take the place of the test: a check after each start of Zigbee2MQTT, and a copy of `zigbee2mqtt-data/`
+   before a new version of Zigbee2MQTT. If the new version fails, the old version starts again on this copy.
 
 ## Architecture
 
@@ -40,50 +43,42 @@ their versions, and their data is outside the containers. 2 more rules are speci
   Zigbee coordinator, 192.168.1.70, port 6638
           |   TCP, over the home network
   server potager, 192.168.1.66
-    ZIGBEE2MQTT  ------ MQTT, mosquitto:1883 ------>  MOSQUITTO
-    web page: port 8080                               web page: port 9883
-                                                      MQTT over WebSocket: port 9001
+    ZIGBEE2MQTT  ------ mqtt://mosquitto:1883 ------>  MOSQUITTO
+    web page: http://192.168.1.66:8080                 web page, the statistics of the broker: http://192.168.1.66:9883
+                                                       MQTT over WebSocket, for web pages: ws://192.168.1.66:9001
 ```
 
-**The ports.**
-
-```
-service        container                      port    what answers on it                    address
-zigbee2mqtt    garden-reporter-zigbee2mqtt    8080    the web page of Zigbee2MQTT           http://192.168.1.66:8080
-mosquitto      garden-reporter-mosquitto      1883    MQTT                                  mqtt://mosquitto:1883
-                                              9001    MQTT over WebSocket                   ws://192.168.1.66:9001
-                                              9883    the web page of Mosquitto: the        http://192.168.1.66:9883
-                                                      statistics of the broker
-```
-
-`compose.yaml` publishes ports 8080, 9001 and 9883 on the server. It does not publish port 1883:
-only the containers of the network `collector_default` reach it, under the name `mosquitto`.
-MQTT over WebSocket is the form of MQTT that a web page in a browser can use.
-None of the 4 ports asks for a login: see "Limits".
+`compose.yaml` publishes ports 8080, 9883 and 9001 on the server, and not port 1883: "Connect a new program to Mosquitto"
+gives the address for each kind of program. None of the 4 ports asks for a login: see "Limits".
 
 **The files**, in `collector/`.
 
 ```
-mosquitto/mosquitto.conf     the configuration of Mosquitto: its 3 ports. In git
+mosquitto/mosquitto.conf     the configuration of Mosquitto. In git
 zigbee2mqtt-data/            the data folder of Zigbee2MQTT, /app/data in its container. Not in git
   configuration.yaml         its settings: the address of the coordinator (serial.port: tcp://192.168.1.70:6638),
                              the address of Mosquitto (mqtt.server), the network key, the names of the heat pumps
-  database.db                the paired devices
+  database.db                the paired heat pumps
   coordinator_backup.json    a copy of the network settings of the coordinator, with the network key
   state.json                 the last state of each heat pump
-  log/                       the log files of Zigbee2MQTT, 1 folder per start
+  log/                       the log files of Zigbee2MQTT, 1 folder per start. Not in the archives
 ```
+
+Type the commands of this document on the server, in `collector/`.
 
 ## Check that Zigbee2MQTT works
 
-Do this check right after each start of Zigbee2MQTT. Type the commands of this document on the server, in `collector/`.
+Do this check 10 seconds after each start of Zigbee2MQTT: on 2026-12-11 it printed its 5 lines 2 seconds after its start.
 
 ```bash
-# Show what Zigbee2MQTT printed in the last 2 minutes, and follow it. Ctrl-C stops the display, not Zigbee2MQTT
-docker compose logs -f --since 2m zigbee2mqtt
+# Show the container of Zigbee2MQTT. The column STATUS gives its state and the time since its last start
+docker compose ps zigbee2mqtt
+# Show the lines that Zigbee2MQTT printed at each of its starts. The command ends by itself. The times are Europe/Paris time
+docker compose logs zigbee2mqtt | grep -E 'zigbee-herdsman started|devices are joined|Connected to MQTT server|Started frontend on port|Zigbee2MQTT started!'
 ```
 
-When Zigbee2MQTT works, its log shows, within a few seconds of the start and among other lines, 5 lines that end with these texts:
+When Zigbee2MQTT works, the first command shows `Up` and a time that grows, for example `Up 2 minutes`.
+The second command shows 5 lines for each start, and the last 5 carry the time of the last start. They end with these texts:
 
 ```
 z2m: zigbee-herdsman started (resumed)
@@ -93,15 +88,22 @@ z2m: Started frontend on port 8080
 z2m: Zigbee2MQTT started!
 ```
 
-- `zigbee-herdsman` is the part of Zigbee2MQTT that talks to the coordinator. `(resumed)` means that it found
-  on the coordinator the Zigbee network of `configuration.yaml`. After another word, such as `(reset)`, change the target
-  temperature of each heat pump in the web page, check on the heat pump that it takes the new value, and set the old value back.
-  A heat pump that does not take it must be paired again: "Pair the heat pumps again".
-- Without `Zigbee2MQTT started!`, Docker starts Zigbee2MQTT again and again (`restart: always`).
-  Stop it with `docker compose stop zigbee2mqtt`, and show its errors with `docker compose logs zigbee2mqtt | grep -i error`.
-  When they name MQTT, read the log of Mosquitto too: `docker compose logs mosquitto`.
-
 Then open <http://192.168.1.66:8080>: it lists `Living Room Heat Pump` and `Up The Stairs Heat Pump`.
+
+What to do with another result:
+
+- **Another word than `(resumed)`**, such as `(reset)`. `zigbee-herdsman`, the part of Zigbee2MQTT that talks to the coordinator,
+  did not find on the coordinator the Zigbee network of `configuration.yaml`. Do "The test of the heat pumps".
+- **Another number than `2`**: `database.db` no longer holds both heat pumps. Pair the missing one again ("Pair the heat pumps again").
+- **`Restarting` in the column STATUS**, or `Up` and a few seconds each time you type the first command: Zigbee2MQTT fails
+  at each start, and Docker starts it again (`restart: always`). Stop it with `docker compose stop zigbee2mqtt`,
+  and show its errors with `docker compose logs zigbee2mqtt | grep -i error`. When they name MQTT, read the log of Mosquitto too:
+  `docker compose logs mosquitto`. When the cause is corrected, type `docker compose start zigbee2mqtt` and do this check again.
+
+**The test of the heat pumps.** Do it after another word than `(resumed)`, and when a procedure of this document asks for it.
+The 5 lines show that Zigbee2MQTT started and read its files, not that a heat pump answers.
+In the web page of Zigbee2MQTT, change the target temperature of each heat pump, check at the heat pump itself
+that it takes the new value, and set the old value back. A heat pump that does not take it must be paired again.
 
 ## Stop, start, change the configuration
 
@@ -119,18 +121,19 @@ Zigbee2MQTT reads it when it starts, and writes into it while it runs:
 "Zigbee2MQTT must be stopped before manually editing `configuration.yaml`, otherwise the changes will get overwritten"
 ([Zigbee2MQTT documentation](https://www.zigbee2mqtt.io/guide/configuration/)).
 So stop it with `docker compose stop zigbee2mqtt`, edit the file, start it with `docker compose start zigbee2mqtt`,
-and do "Check that Zigbee2MQTT works". Do not change the network key, `network_key`:
-"Changing this key requires re-pairing all devices"
-([Zigbee2MQTT documentation](https://www.zigbee2mqtt.io/guide/installation/14_securing.html)).
+and do "Check that Zigbee2MQTT works". Do not change `network_key` or `pan_id`, the key and the identifier of the Zigbee network.
+The documentation lists, among what requires to pair all the devices again:
+"Changing the network key (`network_key`) or panID (`pan_id`) in `configuration.yaml`"
+([Zigbee2MQTT documentation](https://www.zigbee2mqtt.io/guide/faq/)).
 
 **The configuration of Mosquitto** is `mosquitto/mosquitto.conf`. Mosquitto reads it when it starts.
-After a change, type `docker compose restart mosquitto`.
-Zigbee2MQTT then logs MQTT errors, and `Connected to MQTT server` when Mosquitto is back:
-`docker compose logs --since 1m zigbee2mqtt` shows it.
+After a change, type `docker compose restart mosquitto`, then `docker compose ps mosquitto`: the column STATUS shows `Up`.
+With `Restarting`, Mosquitto refuses the file: `docker compose logs --tail 20 mosquitto` gives the error. Correct the file
+and restart Mosquitto again. Zigbee2MQTT connects again by itself: `docker compose logs --since 1m zigbee2mqtt`
+shows `Connected to MQTT server`.
 
 ## Change a version
 
-The lines `image:` of `zigbee2mqtt` and `mosquitto` in `compose.yaml` fix the 2 versions.
 For these 2 containers, this section takes the place of "Deploy a change" in OPERATIONS.md.
 
 **Zigbee2MQTT.** Read the release notes of the new version first: <https://github.com/Koenkk/zigbee2mqtt/releases>.
@@ -143,6 +146,8 @@ docker compose stop zigbee2mqtt
 cp -r zigbee2mqtt-data zigbee2mqtt-data-$(date +%F_%H%M)
 ```
 
+`cp` prints nothing when it worked. If it prints an error, the copy is not complete:
+start Zigbee2MQTT again with `docker compose start zigbee2mqtt`, and stop here.
 Change the line `image:` of `zigbee2mqtt` in `compose.yaml`. Then:
 
 ```bash
@@ -151,89 +156,159 @@ Change the line `image:` of `zigbee2mqtt` in `compose.yaml`. Then:
 docker compose up -d mosquitto zigbee2mqtt
 ```
 
-Do "Check that Zigbee2MQTT works". If the new version does not work, put the old line `image:` back, then:
+If the command ends with an error, the new version did not start: put the old line `image:` back and type the command again.
+Otherwise do "Check that Zigbee2MQTT works", with the test of the heat pumps. If one result is not the expected one, go back:
+do not pair a heat pump again under the new version. Put the old line `image:` back, then:
 
 ```bash
 # Stop the new version
 docker compose stop zigbee2mqtt
 # Keep the folder that the new version changed, under another name
 mv zigbee2mqtt-data zigbee2mqtt-data-failed-$(date +%F_%H%M)
-# Put the copy in its place. ls -d zigbee2mqtt-data-* lists the copies: their names give the date and the time
+# Put the copy in its place: the folder without "failed" in its name. ls -d zigbee2mqtt-data-* lists them
 mv zigbee2mqtt-data-<date>_<time> zigbee2mqtt-data
 # Start the old version on the copy. Then do "Check that Zigbee2MQTT works"
 docker compose up -d mosquitto zigbee2mqtt
+# Restart the backup container: it still reads the folder that you renamed. It makes 1 backup
+docker compose restart backup
 ```
 
-**Mosquitto** keeps no data: `mosquitto.conf` does not turn on `persistence`. Change the line `image:` of `mosquitto`
-in `compose.yaml`, and type `docker compose up -d mosquitto zigbee2mqtt`. The log of Zigbee2MQTT then shows
-`Connected to MQTT server` again, and <http://192.168.1.66:9883> answers. If not, put the old line back and type the same command.
+Each copy holds the network key. Delete a copy when you no longer need it: `rm -r zigbee2mqtt-data-<date>_<time>`.
+A folder `zigbee2mqtt-data-failed-<date>_<time>` holds files that belong to root: `sudo rm -r`.
 
-**Another line of these 2 services in `compose.yaml`**, such as a port, is applied in the same way:
-`docker compose up -d mosquitto zigbee2mqtt`, then "Check that Zigbee2MQTT works".
+**Mosquitto** has no data to copy. Change the line `image:` of `mosquitto` in `compose.yaml`, and type
+`docker compose up -d mosquitto zigbee2mqtt`. Then `docker compose logs --since 1m zigbee2mqtt` shows `Connected to MQTT server`,
+and <http://192.168.1.66:9883> answers. If not, put the old line back and type the same command.
+
+**Another line of these 2 services in `compose.yaml`**, such as a port, is applied with the same command.
+A line of `zigbee2mqtt` replaces the container of Zigbee2MQTT: do "Check that Zigbee2MQTT works".
+A line of `mosquitto` replaces the container of Mosquitto only: check as for a new version of Mosquitto.
 
 ## Connect a new program to Mosquitto
 
-The address that a new program uses depends on where it runs:
+The address depends on where the program runs:
 
-- **A new service of `compose.yaml`** joins the network `collector_default`, and uses `mqtt://mosquitto:1883`.
-- **A new service of `compose.yaml` with `network_mode: host`**, like the collector, uses `ws://localhost:9001`:
-  the name `mosquitto` exists only on the network `collector_default`, and port 1883 is not published.
-- **A web page in a browser** uses `ws://192.168.1.66:9001`.
+- **In a container of the network `collector_default`**: `mqtt://mosquitto:1883`. A new service of `compose.yaml` is on this network,
+  unless it sets `network_mode`.
+- **On the server, outside this network**: `ws://localhost:9001`. This is the case of a service with `network_mode: host`,
+  like the collector: the name `mosquitto` exists only on the network `collector_default`, and port 1883 is not published.
+- **On another machine**: `ws://192.168.1.66:9001`. This is the case of a web page in a browser.
 
-Give a new service `depends_on: [mosquitto]`, so that Compose starts Mosquitto first.
-Then remove it from the test instance, as `mosquitto` is: add the line `<service>: !reset null` to `test/compose.test.yaml`.
-Without this line, every command of `./test/test.sh` fails: `depends on undefined service "mosquitto": invalid compose project`.
+Port 9001 carries MQTT over WebSocket, the form of MQTT that a web page in a browser can use. Zigbee2MQTT publishes the state of a heat pump under the topic `zigbee2mqtt/<name of the heat pump>`
+([Zigbee2MQTT documentation](https://www.zigbee2mqtt.io/guide/usage/mqtt_topics_and_messages.html)).
+
+A new service of `compose.yaml` needs 2 more lines:
+
+1. In `compose.yaml`, `depends_on: [mosquitto]`, so that Compose starts Mosquitto before it.
+2. In `test/compose.test.yaml`, under `services:`, the line `<service>: !reset null`, next to `mosquitto: !reset null`.
+   `!reset null` removes from the test instance a service that `compose.yaml` defines.
+
+With the first line and without the second, every command of `./test/test.sh`, the script of the test instance, fails:
+`depends on undefined service "mosquitto": invalid compose project`. With neither line, no command fails:
+the test instance starts a second copy of the service. If its address is `ws://localhost:9001` or `ws://192.168.1.66:9001`,
+this copy connects to the Mosquitto of production.
+
+## Put `zigbee2mqtt-data/` back from an archive
+
+An archive holds the files of `zigbee2mqtt-data/` in its folder `zigbee2mqtt/` ("What an archive holds" in OPERATIONS.md).
+A restore puts them back with the data of the garden ("Restore" in OPERATIONS.md). The commands below put them back alone:
+use them when the folder is lost or damaged, and the data of the garden is good.
+What changed in Zigbee2MQTT after the archive is lost: a pairing, a name, a setting.
+Take an archive made after the last time that the heat pumps were paired on a new Zigbee network
+("When `zigbee2mqtt-data/` is lost"): an older one holds another network, and both heat pumps would have to be paired again.
+For an archive of `backups/keep/`, write `backups/keep/<archive>` in the 2 `tar` commands.
+
+```bash
+# List the folder zigbee2mqtt/ of the archive: configuration.yaml, coordinator_backup.json, database.db and state.json
+tar -tzf backups/<archive> | grep /zigbee2mqtt/
+```
+
+If the command prints nothing, this archive holds no data of Zigbee2MQTT: stop here, nothing has changed, and take another archive.
+
+```bash
+# Stop Zigbee2MQTT. No command reaches the heat pumps until it starts again, 4 commands below
+docker compose stop zigbee2mqtt
+# Keep the folder in use under another name. When there is none, mv prints "No such file or directory": go on
+mv zigbee2mqtt-data zigbee2mqtt-data-old-$(date +%F_%H%M)
+# Create the empty data folder. -m 700: only your user opens it, as it holds the network key
+mkdir -m 700 zigbee2mqtt-data
+# Extract the files of Zigbee2MQTT from the archive into it
+tar -xzf backups/<archive> -C zigbee2mqtt-data --strip-components=2 --wildcards '*/zigbee2mqtt/*'
+# Start Zigbee2MQTT. On a new server, the command creates the 2 containers first
+docker compose up -d mosquitto zigbee2mqtt
+# Restart the backup container: it still reads the folder that you renamed. It makes 1 backup
+docker compose restart backup
+```
+
+Then do "Check that Zigbee2MQTT works", with the test of the heat pumps. A folder `zigbee2mqtt-data-old-<date>_<time>`
+holds the network key and files that belong to root: delete it with `sudo rm -r` when you no longer need it.
 
 ## Start on a new server
 
-"On a new server" in OPERATIONS.md rebuilds the 4 containers of the garden on a new server, then sends you here.
-The repository and the archives do not hold `zigbee2mqtt-data/`: copy the folder from `collector/` on the old server
-to `collector/` on the new one. With it, the heat pumps are not paired again: the documentation of Zigbee2MQTT lists
-"Switching the system running Zigbee2MQTT" among what does not need it, and adds
-"When doing this, make sure to copy over the contents of the `data` directory"
-([Zigbee2MQTT documentation](https://www.zigbee2mqtt.io/guide/faq/)).
+"On a new server" in OPERATIONS.md comes first: it rebuilds the 4 containers of the garden, and its restore writes
+`zigbee2mqtt-data/` from the archive. With this folder, the heat pumps need no new pairing: the documentation of Zigbee2MQTT
+lists "Switching the system running Zigbee2MQTT" among the changes that need none, and adds "When doing this, make sure
+to copy over the contents of the `data` directory" ([Zigbee2MQTT documentation](https://www.zigbee2mqtt.io/guide/faq/)).
 
-```bash
-# List the data folder. A complete copy shows configuration.yaml, coordinator_backup.json, database.db, state.json and log/
-ls zigbee2mqtt-data/
-```
-
-If the folder, `configuration.yaml` or `database.db` is missing, stop here: `configuration.yaml` holds the Zigbee network
-and its key, and `database.db` holds the paired heat pumps. Copy the folder again.
-Without a copy that holds these 2 files, follow "Pair the heat pumps again".
-
-```bash
-# Create and start the 2 containers
-docker compose up -d mosquitto zigbee2mqtt
-```
-
-Then do "Check that Zigbee2MQTT works".
+1. Read the lines that the restore printed. With `Zigbee2MQTT data restored`, do steps 2 to 4.
+   With `NOTE: this archive holds no Zigbee2MQTT data. zigbee2mqtt-data/ is unchanged`, do step 2. Then, in place of steps 3 and 4,
+   do "Put `zigbee2mqtt-data/` back from an archive" with an archive that holds the folder `zigbee2mqtt/`.
+   Without such an archive, follow "Pair the heat pumps again" in place of steps 3 and 4.
+2. On the old server, if it still runs, remove the container of Zigbee2MQTT: 2 Zigbee2MQTT would use the same Zigbee coordinator.
+   `docker compose rm --stop --force zigbee2mqtt` stops it and removes it, without asking. `zigbee2mqtt-data/` stays.
+   A container that is only stopped starts again when the old server boots (`restart: always`).
+   From this command to step 3, no command reaches the heat pumps.
+3. On the new server, create and start the 2 containers: `docker compose up -d mosquitto zigbee2mqtt`.
+4. Do "Check that Zigbee2MQTT works", with the test of the heat pumps.
 
 ## Pair the heat pumps again
 
-A heat pump must be paired again when it lost the Zigbee network. There are 2 cases: 1 heat pump that does not take
-a new value, after a word other than `(resumed)` in "Check that Zigbee2MQTT works"; and both heat pumps, when `zigbee2mqtt-data/` is lost.
+A heat pump must be paired again when it is no longer on the Zigbee network of Zigbee2MQTT. There are 2 cases.
 
-**When `zigbee2mqtt-data/` is lost**, Zigbee2MQTT starts from an empty folder. Create it with `mkdir -m 700 zigbee2mqtt-data`,
-and start the 2 containers with `docker compose up -d mosquitto zigbee2mqtt`:
-"On first start, Zigbee2MQTT will start the onboarding on port 8080"
-([Zigbee2MQTT documentation](https://www.zigbee2mqtt.io/guide/installation/02_docker.html)).
-On this page, <http://192.168.1.66:8080>, give the coordinator, `tcp://192.168.1.70:6638`, with its type, `ember`
-(Zigbee2MQTT calls the coordinator the adapter), and the MQTT server, `mqtt://mosquitto:1883`.
+- "Check that Zigbee2MQTT works" told you to pair a heat pump again: go to "Pair a heat pump".
+- `zigbee2mqtt-data/` is lost, and no archive holds it: do "When `zigbee2mqtt-data/` is lost", then "Pair a heat pump" for both heat pumps.
+  With an archive that holds it, do "Put `zigbee2mqtt-data/` back from an archive": no heat pump is paired again.
 
-**Then pair each heat pump that must be paired again**, as the
+**When `zigbee2mqtt-data/` is lost**, Zigbee2MQTT starts from an empty folder and asks for its settings again.
+
+```bash
+# Stop Zigbee2MQTT, if it runs
+docker compose stop zigbee2mqtt
+# Rename the folder zigbee2mqtt-data/ if there is one, also an empty one: on a new server, Docker created it, owned by root.
+# When there is none, mv prints "No such file or directory": go on
+mv zigbee2mqtt-data zigbee2mqtt-data-old-$(date +%F_%H%M)
+# Create the empty data folder. -m 700: only your user opens it, as it will hold the network key
+mkdir -m 700 zigbee2mqtt-data
+# Start Zigbee2MQTT. On a new server, the command creates the 2 containers first
+docker compose up -d mosquitto zigbee2mqtt
+# Restart the backup container: it still reads the folder that you renamed. It makes 1 backup
+docker compose restart backup
+```
+
+With an empty folder, <http://192.168.1.66:8080> shows a setup page in place of the list of the heat pumps.
+Zigbee2MQTT calls it the onboarding: "On first start, Zigbee2MQTT will start the onboarding on port 8080"
+([Zigbee2MQTT documentation](https://www.zigbee2mqtt.io/guide/installation/02_docker.html)). Give it 3 values:
+
+- the type of the coordinator, which this page calls the adapter: `ember`;
+- the address of the coordinator: `tcp://192.168.1.70:6638`;
+- the MQTT server: `mqtt://mosquitto:1883`.
+
+**Pair a heat pump**, as the
 [Zigbee2MQTT documentation](https://www.zigbee2mqtt.io/guide/usage/pairing_devices.html) describes:
 
 1. In the web page of Zigbee2MQTT, click the joining button, at the top right of the navigation bar:
    "Enabling joining via the frontend will open the network for 254 seconds."
 2. Within these 254 seconds, put the Zigbee module of the heat pump in pairing mode, as the manual of the module says.
-3. The log of Zigbee2MQTT shows `device has successfully been paired`, and the heat pump appears in the web page.
+3. `docker compose logs --since 5m zigbee2mqtt | grep 'successfully been paired'` shows 1 line, and the web page lists the heat pump.
    Give it its name there: `Living Room Heat Pump` or `Up The Stairs Heat Pump`.
+   If the line does not come within the 254 seconds, do steps 1 and 2 again.
 
 ## Limits
 
-- **No port asks for a login.** Every machine of the home network, and every machine connected to the VPN of the server
-  (interface `wg0`), reaches the 3 published ports:
+- **No port asks for a login.** `compose.yaml` publishes 3 ports on every address of the server, IPv4 and IPv6.
+  Every machine of the home network, and every machine connected to the VPN of the server (interface `wg0`), reaches them.
+  The server also has a public IPv6 address (`ip -6 addr show scope global`): a machine outside the house reaches them too,
+  unless the router blocks the IPv6 connections that come from outside. The 3 ports:
   - Port 8080, the web page of Zigbee2MQTT. `configuration.yaml` does not set `frontend.auth_token`, the setting that adds
     a password ([frontend settings](https://www.zigbee2mqtt.io/guide/configuration/frontend.html)), and
     "Anyone who can reach the frontend has full control over Zigbee2MQTT, same as MQTT"
@@ -244,5 +319,8 @@ On this page, <http://192.168.1.66:8080>, give the coordinator, `tcp://192.168.1
     A program that connects there reads the state of the heat pumps and sends them commands.
   - Port 9883, the web page of Mosquitto. No password is possible: "Authentication is not currently possible"
     (same documentation, option `protocol`). The page only displays numbers.
-- **No copy of `zigbee2mqtt-data/` leaves the server.** The backup does not copy it, and the copies of "Change a version"
-  are on the same disk. If the disk is lost, the heat pumps must be paired again.
+- **An archive holds `zigbee2mqtt-data/` as it was at the last backup.** The backup runs once a day: if the disk is lost,
+  a pairing, a name or a setting changed since the last backup is lost with it. After such a change,
+  `docker compose run --rm backup once` makes an archive at once.
+- **Each archive holds the network key in clear text**, on the server and, when the upload is on, on Google Drive
+  ("What an archive holds" in OPERATIONS.md).

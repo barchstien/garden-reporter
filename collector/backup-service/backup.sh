@@ -1,5 +1,5 @@
 #!/bin/bash
-# Backup of InfluxDB, Grafana and the collector config into one archive. See OPERATIONS.md
+# Backup of InfluxDB, Grafana, the collector config and the data folder of Zigbee2MQTT into one archive. See OPERATIONS.md
 #
 #   backup.sh loop             one backup now, then one every BACKUP_INTERVAL (what the service runs)
 #   backup.sh once             one backup, then exit
@@ -78,6 +78,15 @@ make_archive() {
     # '.timeout': when Grafana holds a lock on its database, wait up to 60 s instead of failing
     sqlite3 -readonly -cmd '.timeout 60000' /data/grafana/grafana.db ".backup '$work/$name/grafana.db'"
     cp /data/collector/*.yaml "$work/$name/collector/"
+    # The files of the data folder of Zigbee2MQTT, not its subfolders (log/, the log files).
+    # The folder has no configuration.yaml before Zigbee2MQTT is set up
+    if [ -f /data/zigbee2mqtt/configuration.yaml ]; then
+        mkdir "$work/$name/zigbee2mqtt"
+        # '+' and not ';': a cp that fails then makes find fail, and the backup with it
+        find /data/zigbee2mqtt -maxdepth 1 -type f -exec cp -t "$work/$name/zigbee2mqtt/" {} +
+    else
+        log "Zigbee2MQTT: no configuration.yaml in zigbee2mqtt-data/, this archive holds no Zigbee2MQTT data"
+    fi
     # The files of ./secrets: with them, the archive is enough to restore on a new server
     cp /run/secrets/* "$work/$name/secrets/"
 

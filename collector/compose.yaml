@@ -89,6 +89,7 @@ services:
     volumes:
       - garden-reporter-grafana:/data/grafana:ro
       - garden-collector:/data/collector:ro
+      - ./zigbee2mqtt-data:/data/zigbee2mqtt:ro   # the data folder of Zigbee2MQTT
       - ./backups:/backups
     deploy:
       resources:
@@ -113,9 +114,10 @@ services:
     volumes:
       - garden-reporter-grafana:/data/grafana
       - garden-collector:/data/collector
+      - ./zigbee2mqtt-data:/data/zigbee2mqtt
       - ./backups:/backups:ro
 
-  # The MQTT broker. The containers of this file reach it at mqtt://mosquitto:1883, web pages at ws://192.168.1.66:9001. See ZIGBEE.md
+  # The MQTT broker. The address that a program uses to reach it: "Connect a new program to Mosquitto" in ZIGBEE.md
   mosquitto:
     image: eclipse-mosquitto:2.1.4-alpine
     container_name: garden-reporter-mosquitto
@@ -141,7 +143,7 @@ services:
     ports:
       - '8080:8080'                           # web page of Zigbee2MQTT
     volumes:
-      - ./zigbee2mqtt-data:/app/data          # its settings, the Zigbee network key, the paired devices. Not in git
+      - ./zigbee2mqtt-data:/app/data          # its settings, the Zigbee network key, the paired heat pumps. Not in git
     logging:
       options:
         max-size: 50M
