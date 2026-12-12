@@ -86,13 +86,16 @@ pipenv run python3 ./source/serial_tcp_client.py
 ```
 
 # Operations
-The 6 containers that run on the server, for the garden and for the house, and how to operate them (deploy a change, back up and restore the data of the garden, secrets, versions): see [OPERATIONS.md](OPERATIONS.md)
+The 7 containers that run on the server, for the garden and for the house, and how to operate them (deploy a change, back up and restore the data of the garden, secrets, versions): see [OPERATIONS.md](OPERATIONS.md)
 
 # Test instance
 A second set of the 4 containers of the garden on the same server, to test a change before you deploy it: see [test/README.md](test/README.md)
 
 # Zigbee2MQTT and Mosquitto
-2 of these 6 containers, in full: Zigbee2MQTT, which controls the 2 heat pumps of the house, and Mosquitto, the MQTT broker that it needs: see [ZIGBEE.md](ZIGBEE.md)
+2 of these 7 containers, in full: Zigbee2MQTT, which controls the 2 heat pumps of the house, and Mosquitto, the MQTT broker that it needs: see [ZIGBEE.md](ZIGBEE.md)
+
+# mqtt-web-ui
+1 more of these 7 containers, in full: `mqtt-web-ui`, which serves the web page for phones that controls the 2 heat pumps of the house, and runs their schedule: see [mqtt-web-ui/README.md](mqtt-web-ui/README.md)
 
 # Dev notes
 

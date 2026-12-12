@@ -2,7 +2,7 @@
 
 ## Purpose
 
-**Production** is the 6 Docker containers that run on the server, with their data. 4 of them work for the garden:
+**Production** is the 7 Docker containers that run on the server, with their data. 4 of them work for the garden:
 InfluxDB, Grafana, the collector and the backup container. [OPERATIONS.md](../OPERATIONS.md) describes production,
 and how a change in the files of `collector/` is **deployed** to it.
 
@@ -11,14 +11,14 @@ on the same server, made from the same files, and it holds a copy of their data.
 Production keeps running during the test. The test instance changes nothing in the containers of production
 and nothing in their data.
 
-The test instance does not have the 2 other containers of production, Mosquitto and Zigbee2MQTT, which control
-the heat pumps of the house ([ZIGBEE.md](../ZIGBEE.md)). A second Zigbee2MQTT would use the Zigbee coordinator of production,
-the only one. And nothing that the test instance tests uses them: the collector and the backup container need InfluxDB and Grafana,
-and need neither Mosquitto nor Zigbee2MQTT.
+The test instance does not have the 3 other containers of production, Mosquitto, Zigbee2MQTT and `mqtt-web-ui`, which control
+the heat pumps of the house ([ZIGBEE.md](../ZIGBEE.md), [mqtt-web-ui/README.md](../mqtt-web-ui/README.md)).
+A second Zigbee2MQTT would use the Zigbee coordinator of production, the only one. And nothing that the test instance tests
+uses them: the collector and the backup container need InfluxDB and Grafana, and need none of these 3.
 
 A test has 4 steps. "Run the test instance" gives their commands.
 
-1. Make an **archive**: 1 file that holds all the data of production.
+1. Make an **archive**: 1 file that holds all the data of the 4 containers of the garden.
    The backup container makes 1 archive per day, and 1 command makes 1 at any time.
 2. Create the test instance, and load the archive into it.
 3. Check the result: the 4 containers run, the collector records, the backup container makes an archive, the dashboards show the data.
@@ -33,7 +33,7 @@ The test instance is also the way to look into an archive without restoring it i
 Compose creates it from `compose.yaml`, the file that a deployment reads, and builds the image of the collector and the image
 of the backup from the same files as a deployment. So the versions of InfluxDB, Grafana and Python, and the code,
 are the ones that you will deploy. A second file, `test/compose.test.yaml`, replaces the values that 2 sets of containers
-cannot share on 1 server, and removes the services `mosquitto` and `zigbee2mqtt`.
+cannot share on 1 server, and removes the services `mosquitto`, `zigbee2mqtt` and `mqtt-web-ui`.
 "How it is kept apart from production" lists these differences.
 
 **It holds the real data.** The service `restore` of `compose.yaml` loads 1 archive into the test instance:
@@ -65,7 +65,7 @@ radio module, probes     water controller            test/mocks.py: fake radio, 
        BACKUP  -->  1 archive in backups/  ---- restore ---->  loaded into the 3 containers above
                                                              BACKUP  -->  archives in test/backups/
 
-       ZIGBEE2MQTT, MOSQUITTO: the heat pumps                (not in the test instance)
+       ZIGBEE2MQTT, MOSQUITTO, MQTT-WEB-UI: the heat pumps   (not in the test instance)
 ```
 
 ## How it is kept apart from production
@@ -93,17 +93,19 @@ What differs between the two:
 
 containers                garden-reporter-influxdb, -grafana,    garden-test-influxdb, -grafana,
                           -collector, -backup, -mosquitto,       -collector, -backup
-                          -zigbee2mqtt
+                          -zigbee2mqtt, -mqtt-web-ui
 ports on the server       InfluxDB 8086, Grafana 3000,           InfluxDB 18086, Grafana 13000,
                           collector 8000 and 8087,               collector 18000
                           Zigbee2MQTT 8080,
-                          Mosquitto 9001 and 9883
+                          Mosquitto 9001 and 9883,
+                          mqtt-web-ui 8090
 network                   collector_default, and the network     garden-test_default
                           of the server for the collector
 volumes of InfluxDB       collector_garden-reporter-influx-data, the same 3 names, with garden-test_
 and of Grafana            -influx-config and -grafana            in place of collector_
 volume of the collector   garden-collector                       garden-test_garden-collector
-built images              garden-collector, garden-backup        garden-test-collector, garden-test-backup
+built images              garden-collector, garden-backup,       garden-test-collector, garden-test-backup
+                          garden-mqtt-web-ui
 radio module              /dev/ttyUSB0                           none
 program of the collector  source/collector.py                    test/mocks.py, which starts source/collector.py
 restore script            backup-service/restore.sh              test/restore.sh, which runs
@@ -130,8 +132,8 @@ What the two share:
 
 - The server. The test instance uses about 0.5 GB of the 15 GB of memory of the server.
 - The files of `collector/`, with `secrets/` and `backups/`. The test instance reads them, and writes in `test/backups/` only.
-  It does not read `mosquitto/` and `zigbee2mqtt-data/`: `test/compose.test.yaml` removes the 2 services that use them,
-  and gives the backup and the restore a volume in place of the folder ("It holds the real data").
+  It does not read `mosquitto/`, `zigbee2mqtt-data/` and `mqtt-web-ui/`: `test/compose.test.yaml` removes the 3 services that use them,
+  and gives the backup and the restore a volume in place of `zigbee2mqtt-data/` ("It holds the real data").
 - The tokens and the passwords, because the data of the test instance is a copy. The InfluxDB of production accepts the token
   of the collector of the test instance: nothing but the address `http://influxdb:8086` keeps this collector away from it.
 
@@ -140,7 +142,7 @@ What the two share:
 1. **`docker compose` typed in place of `./test/test.sh`.** The command acts on production, even when you type it in `collector/test/`:
    "Compose traverses the working directory and its parent directories looking for a compose.yaml"
    ([Docker documentation](https://docs.docker.com/reference/cli/docker/compose/)).
-   `docker compose up -d` deploys. `docker compose down -v` removes the 6 containers of production and deletes the volumes of InfluxDB and Grafana, with all the measurements.
+   `docker compose up -d` deploys. `docker compose down -v` removes the 7 containers of production and deletes the volumes of InfluxDB, of Grafana and of `mqtt-web-ui`, with all the measurements and the schedule of the heat pumps.
 2. **The address `influxdb` replaced with `192.168.1.66`.** In `test/mocks.py`, the collector of the test instance then writes
    its fake measurements into the InfluxDB of production. In `test/restore.sh`, the Grafana of the test instance then shows
    the measurements of production.
@@ -230,7 +232,7 @@ docker ps --format 'table {{.Names}}\t{{.Status}}'
 ```
 
 Each of the 4 containers `garden-test-...` shows `Up` and a few minutes, for example `Up 3 minutes`.
-Each of the 6 containers `garden-reporter-...` shows a time that starts before the test, for example `Up 3 days`:
+Each of the 7 containers `garden-reporter-...` shows a time that starts before the test, for example `Up 3 days`:
 the test did not restart it.
 A container that shows `Restarting` starts again and again: read its log with `./test/test.sh logs <service>`,
 where the service is `influxdb`, `grafana`, `collector` or `backup`.
@@ -356,7 +358,9 @@ To see the conversion on the test instance, load the archive under the old versi
    A deployment does not apply these 2 files either ("Configuration of the collector" in [OPERATIONS.md](../OPERATIONS.md)).
 5. **The conversion of the stored data by a new version of InfluxDB or of Grafana**,
    unless you follow "When the change is a new version of InfluxDB or of Grafana".
-6. **Mosquitto and Zigbee2MQTT**: the test instance does not have them. A change of them follows [ZIGBEE.md](../ZIGBEE.md).
+6. **Mosquitto, Zigbee2MQTT and `mqtt-web-ui`**: the test instance does not have them. A change of Mosquitto or of Zigbee2MQTT
+   follows [ZIGBEE.md](../ZIGBEE.md). A change of `mqtt-web-ui` is checked by its own automated tests
+   ([mqtt-web-ui/test/README.md](../mqtt-web-ui/test/README.md)).
    No Zigbee2MQTT starts on the files that the restore of the test instance writes.
 
 Points 1, 2 and 3 are checked on production, after the deployment: step 5 of "Deploy a change" in [OPERATIONS.md](../OPERATIONS.md).

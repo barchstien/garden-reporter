@@ -1,4 +1,5 @@
-# The 6 containers of production, and the restore command: see OPERATIONS.md. Mosquitto and Zigbee2MQTT: see also ZIGBEE.md
+# The 7 containers of production, and the restore command: see OPERATIONS.md. Mosquitto and Zigbee2MQTT: see also ZIGBEE.md.
+# mqtt-web-ui: see also mqtt-web-ui/README.md
 
 services:
 
@@ -148,6 +149,30 @@ services:
       options:
         max-size: 50M
 
+  # Serves the web page for phones that controls the 2 heat pumps of the house, and runs their schedule. See mqtt-web-ui/README.md
+  mqtt-web-ui:
+    image: garden-mqtt-web-ui
+    build:
+      context: ./mqtt-web-ui
+    container_name: garden-reporter-mqtt-web-ui
+    restart: always
+    depends_on:
+      - mosquitto
+    environment:
+      TZ: Europe/Paris                        # the time zone of the schedule
+      MQTT_URL: mqtt://mosquitto:1883
+    ports:
+      - '8090:8090'                           # the page
+    volumes:
+      - garden-reporter-mqtt-web-ui:/data     # the schedule and the history of the heat pumps. Not in the archives
+    deploy:
+      resources:
+        limits:
+          memory: 256M
+    logging:
+      options:
+        max-size: 50M
+
 # The files of ./secrets. A service reads the ones it lists, as read-only files /run/secrets/<name>
 secrets:
   influx_token:                               # all-access token of InfluxDB, for the collector
@@ -161,5 +186,6 @@ volumes:
   garden-reporter-influx-data:
   garden-reporter-influx-config:
   garden-reporter-grafana:
+  garden-reporter-mqtt-web-ui:
   garden-collector:
     external: true

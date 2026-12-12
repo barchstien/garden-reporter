@@ -1,0 +1,7 @@
+# The 2 libraries that the service uses. requirements.txt is made from this file: it adds what they need, and the hash of each file.
+#
+# To change a version: edit this file, then run in this folder
+#   docker run --rm -v "$PWD":/work -w /work python:3.14.10-slim-trixie \
+#       sh -c 'pip install pip-tools && pip-compile --generate-hashes --strip-extras requirements.in'
+aiohttp==3.14.5
+aiomqtt==2.5.1

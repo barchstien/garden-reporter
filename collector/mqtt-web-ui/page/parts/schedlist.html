@@ -1,0 +1,28 @@
+<div class="line" data-show="clock-apart">
+    <span class="cap"><span data-i18n="serverTime"></span>:</span>
+    <span class="val" data-text="serverTime"></span>
+</div>
+<div class="line">
+    <label class="cap" for="schedon" data-i18n="schedOn"></label>
+    <label class="switch"><input type="checkbox" id="schedon" data-action="sched-master"><span></span></label>
+</div>
+<div class="line">
+    <span class="cap"><span data-i18n="next"></span>:</span>
+    <span class="val" data-text="next"></span>
+</div>
+<div class="line late" data-show="late">
+    <span class="cap"><span data-i18n="waiting"></span>:</span>
+    <span class="val" data-text="lateText"></span>
+</div>
+<div class="spacer"></div>
+<div>
+    <template data-each="schedules">
+        <div class="sched-item {{on}}">
+            <button type="button" class="txt" data-action="sched-edit:{{id}}"><span class="when">{{time}}</span><span class="days">{{days}}</span><span class="what">{{what}}</span></button>
+            <label class="switch"><input type="checkbox" data-action="sched-toggle:{{id}}" {{checked}}><span></span></label>
+        </div>
+    </template>
+</div>
+<p class="err" data-show="sched-error" data-text="schedError" role="alert"></p>
+<div class="spacer"></div>
+<button type="button" class="wide" data-action="sched-add" data-show="!editing" data-i18n="add"></button>

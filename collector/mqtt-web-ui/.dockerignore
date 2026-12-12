@@ -1,0 +1,7 @@
+# Only requirements.txt, service/ and page/ are given to the build of the image
+*
+!requirements.txt
+!service/
+!page/
+page/built/
+**/__pycache__

@@ -1,0 +1,41 @@
+<div class="editor-lg" data-show="editing" data-editor>
+    <h3 data-text="editTitle"></h3>
+    <div class="field">
+        <label class="cap" for="etime" data-i18n="time"></label>
+        <input type="time" id="etime" data-edit="time">
+    </div>
+    <div class="field">
+        <span class="cap" data-i18n="days"></span>
+        <div class="daybtns">
+            <template data-each="editdays"><button type="button" class="choice" data-action="edit-day:{{d}}">{{initial}}</button></template>
+        </div>
+    </div>
+    <div class="field">
+        <span class="cap" data-i18n="mode"></span>
+        <div class="choices">
+            <button type="button" class="choice" data-action="edit-mode:keep" data-i18n="keep"></button>
+            <button type="button" class="choice" data-action="edit-mode:off" data-i18n="ms_off"></button>
+            <button type="button" class="choice" data-action="edit-mode:heat" data-i18n="ms_heat"></button>
+            <button type="button" class="choice" data-action="edit-mode:cool" data-i18n="ms_cool"></button>
+            <button type="button" class="choice" data-action="edit-mode:dry" data-i18n="ms_dry"></button>
+            <button type="button" class="choice" data-action="edit-mode:fan_only" data-i18n="ms_fan_only"></button>
+        </div>
+    </div>
+    <div class="line">
+        <label class="cap" for="etempon" data-i18n="setTemp"></label>
+        <label class="switch"><input type="checkbox" id="etempon" data-action="edit-temp-on"><span></span></label>
+    </div>
+    <div class="stepper-lg small" data-show="edit-temp">
+        <button type="button" data-action="edit-temp:-">−</button>
+        <div class="value"><b><span data-text="editTemp"></span> °C</b></div>
+        <button type="button" data-action="edit-temp:+">+</button>
+    </div>
+    <p class="err" data-show="edit-error" data-text="editError" role="alert"></p>
+    <div class="btn-row">
+        <button type="button" class="choice" data-action="sched-cancel" data-i18n="cancel"></button>
+        <button type="button" data-action="sched-save" data-i18n="save"></button>
+    </div>
+    <div class="btn-row" data-show="edit-existing">
+        <button type="button" class="choice" data-action="sched-del" data-i18n="del"></button>
+    </div>
+</div>

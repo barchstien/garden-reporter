@@ -1,0 +1,259 @@
+<style>
+    /* Remote control: drawn like the remote that comes with the unit. The liquid-crystal screen on top
+       shows what the unit reports, the rubber keys below change it. One key per mode, a "10 °C" key as on the real remote.
+       The FAN and LOUVER keys step to the next value, as on the real remote; quiet is one of the fan speeds. */
+    * { box-sizing: border-box; }
+    html { -webkit-text-size-adjust: 100%; background: #24282c; }
+    body { margin: 0; padding: 12px 10px 40px; min-height: 100vh; color: #33332f; font: 15px/1.4 Roboto, system-ui, -apple-system, "Segoe UI", sans-serif;
+           background: radial-gradient(120% 70% at 50% 0%, #4d545b 0%, #2c3136 60%, #1e2226 100%) fixed;
+           --pf-width: 400px; --pf-gap: 18px; --pf-pad: 0 12px; --pf-fg: #e6e3db; --pf-sum: #a9aeb4; --pf-muted: #e6e3db; --pf-acc: #ff8a3d; --pf-btn-radius: 10px; }
+    /* the folded theme chooser, under the remote: its line is written like the prints of the keys */
+    #prefs > summary { font-size: 12px; letter-spacing: .1em; text-transform: uppercase; }
+    #prefs .pf-cur { letter-spacing: normal; text-transform: none; }
+    button { font: inherit; color: inherit; background: none; border: 0; cursor: pointer; -webkit-tap-highlight-color: transparent; }
+    .nw { white-space: nowrap; }
+
+    .remote { max-width: 400px; margin: 0 auto; padding: 16px 16px 24px; border-radius: 38px; background: linear-gradient(180deg, #f6f4ef 0%, #e5e2da 100%);
+              box-shadow: 0 28px 50px rgba(0, 0, 0, .5), inset 0 2px 0 #fff, inset 0 -8px 14px rgba(0, 0, 0, .08); }
+    .toprow { display: flex; align-items: center; gap: 10px; margin-bottom: 12px; }
+    .slide { flex: 1; display: flex; padding: 4px; border-radius: 14px; background: #cdc9bf; box-shadow: inset 0 2px 4px rgba(0, 0, 0, .3); }
+    .slide button { flex: 1; min-height: 42px; padding: 4px 6px; border-radius: 10px; font-size: 11.5px; font-weight: 700; line-height: 1.15; text-transform: uppercase; letter-spacing: .03em; color: #77736a; }
+    .slide button.is-active { background: linear-gradient(180deg, #fdfdfc, #dedbd3); color: #33332f; box-shadow: 0 2px 3px rgba(0, 0, 0, .3), inset 0 1px 0 #fff; }
+    .lang-menu { position: relative; }
+    .lang-menu summary { list-style: none; width: 44px; height: 44px; border-radius: 50%; display: flex; align-items: center; justify-content: center; cursor: pointer;
+                         background: linear-gradient(180deg, #fefefd, #dcd9d1); box-shadow: 0 2px 0 #aeaaa0, 0 4px 6px rgba(0, 0, 0, .2), inset 0 1px 0 #fff; }
+    .lang-menu summary::-webkit-details-marker { display: none; }
+    .lang-menu .menu { position: absolute; right: 0; top: 52px; z-index: 10; min-width: 160px; padding: 6px; border-radius: 12px; background: #2c3136; color: #fff; box-shadow: 0 8px 20px rgba(0, 0, 0, .4); }
+    .lang-menu .menu button { display: block; width: 100%; text-align: left; padding: 11px 12px; border-radius: 8px; }
+    .lang-menu .menu button.is-active { background: #ff7a1a; }
+    .banner { background: #2c3136; color: #ffb38a; border-radius: 10px; padding: 10px 12px; font-size: 13px; margin-bottom: 10px; }
+
+    /* the screen */
+    .lcd { border: 3px solid #25292d; border-radius: 14px; padding: 10px 12px 8px; color: #1c2a1c; background: linear-gradient(180deg, #b3bfa2, #c7d2b5);
+           box-shadow: inset 0 3px 8px rgba(0, 0, 0, .45), 0 1px 0 #fff; font-size: 11px; font-weight: 700; letter-spacing: .04em; text-transform: uppercase; }
+    /* the values of the screen are the last ones received, not the current ones: they fade, the two lines under them stay readable */
+    body.is-stale .lcd-modes, body.is-stale .lcd-main, body.is-stale .lcd-info { opacity: .35; }
+    .lcd-foot .lcd-warn { font-weight: 900; }
+    /* a unit that does not answer: an alert above the screen, a mark on its name */
+    .unit-alert { display: grid; grid-template-columns: auto 1fr; gap: 2px 10px; margin-bottom: 10px; padding: 10px 12px; border-radius: 10px; background: #2c3136; color: #ffb38a; font-size: 13px; line-height: 1.4; }
+    .unit-alert .ic { width: 20px; height: 20px; }
+    .unit-alert b { display: block; font-size: 13.5px; color: #fff; }
+    .unit-alert button { grid-column: 2; justify-self: start; min-height: 38px; margin-top: 8px; padding: 0 14px; border-radius: 10px; color: #fff; background: linear-gradient(180deg, #6c7279 0%, #484d53 100%);
+                         box-shadow: 0 2px 0 #1e2226, inset 0 1px 0 rgba(255, 255, 255, .25); font-size: 11.5px; font-weight: 700; letter-spacing: .05em; text-transform: uppercase; }
+    .unit-alert button:disabled { opacity: .5; }
+    .slide button.is-warn::after { content: "!"; display: inline-block; width: 15px; height: 15px; margin-left: 5px; border-radius: 50%; background: #de411b; color: #fff;
+                                   font: 700 10px/15px sans-serif; letter-spacing: 0; text-align: center; vertical-align: 1px; }
+    .hist-row.is-warn .h-text, .line.late .val { color: #b3261e; font-weight: 700; }
+    .err { margin: 10px 0 0; font-size: 13px; font-weight: 700; color: #b3261e; }
+    /* without the server the schedule cannot be changed either */
+    .wide:disabled, .sched-item .txt:disabled, .switch input:disabled + span { opacity: .45; }
+    .lcd .ic { width: 16px; height: 16px; stroke-width: 2.4; }
+    .seg { opacity: .13; transition: opacity .15s; }
+    body.mode-heat .s-heat, body.mode-cool .s-cool, body.mode-dry .s-dry, body.mode-fan_only .s-fan_only, body.mode-auto .s-auto,
+    body.mode-frost .s-heat, body.mode-frost .s-frost, body.is-pending .s-tx { opacity: 1; }
+    .lcd-modes { display: flex; justify-content: space-between; gap: 2px; font-size: 10px; }
+    .lcd-modes .seg { display: flex; flex-direction: column; align-items: center; gap: 2px; white-space: nowrap; }
+    .lcd-main { display: flex; align-items: flex-end; justify-content: space-between; gap: 8px; margin: 10px 0 8px; }
+    .lcd-num { display: flex; align-items: flex-start; gap: 5px; }
+    .lcd-num svg { display: block; width: auto; }
+    .lcd-big svg { height: clamp(54px, 17.5vw, 74px); }
+    .lcd-small svg { height: clamp(24px, 7.6vw, 32px); }
+    .lcd-big .deg { font-size: 18px; line-height: 1; }
+    .lcd-small .deg { font-size: 12px; line-height: 1; }
+    .lcd.no-sp .lcd-big .deg { opacity: .13; }
+    .lcd-side { display: flex; flex-direction: column; align-items: flex-end; gap: 4px; }
+    .lcd svg .on { fill: #1c2a1c; }
+    .lcd svg .ghost { fill: rgba(28, 42, 28, .07); }
+    .lcd-info { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 12px; padding: 6px 0; border-top: 1px solid rgba(28, 42, 28, .25); }
+    .lcd-info > span { display: inline-flex; align-items: center; gap: 4px; }
+    .lcd-info .s-tx { margin-left: auto; }
+    .lcd-foot { border-top: 1px solid rgba(28, 42, 28, .25); padding-top: 6px; display: grid; gap: 3px; text-transform: none; letter-spacing: .01em; font-size: 12px; }
+    .lcd-foot > div { display: flex; align-items: center; gap: 6px; }
+
+    /* the keys */
+    .key { position: relative; min-height: 54px; border-radius: 14px; padding: 6px 6px; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 3px;
+           background: linear-gradient(180deg, #fefefd 0%, #dcd9d1 100%); box-shadow: 0 3px 0 #aeaaa0, 0 6px 8px rgba(0, 0, 0, .22), inset 0 1px 0 #fff;
+           font-size: 11.5px; font-weight: 700; letter-spacing: .05em; line-height: 1.15; text-transform: uppercase; color: #3a3a37; }
+    .key:active { transform: translateY(2px); box-shadow: 0 1px 0 #aeaaa0, 0 2px 3px rgba(0, 0, 0, .25), inset 0 1px 0 #fff; }
+    .key:disabled { color: #b0aca2; }
+    .key.led::before { content: ""; position: absolute; top: 7px; right: 9px; width: 7px; height: 7px; border-radius: 50%; background: #bdb9ae; box-shadow: inset 0 1px 1px rgba(0, 0, 0, .3); }
+    .key.led.is-active::before { background: #ff7a1a; box-shadow: 0 0 7px 1px rgba(255, 122, 26, .9); }
+    .key.dark { background: linear-gradient(180deg, #6c7279 0%, #484d53 100%); color: #fff; box-shadow: 0 3px 0 #2b2f33, 0 6px 8px rgba(0, 0, 0, .22), inset 0 1px 0 rgba(255, 255, 255, .25); min-height: 46px; }
+    .key.dark.led:not(.is-active)::before { background: #33373b; }
+    .viewkeys { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; margin-top: 14px; }
+    .print { font-size: 10px; font-weight: 700; letter-spacing: .14em; text-transform: uppercase; color: #8d897f; text-align: center; }
+
+    .pad { margin-top: 18px; display: grid; gap: 14px; }
+    .row1 { display: grid; grid-template-columns: 78px 1fr; gap: 6px 16px; align-items: center; }
+    .power { width: 78px; height: 78px; min-height: 0; border-radius: 50%; color: #fff; background: linear-gradient(180deg, #ff8f61 0%, #de411b 100%);
+             box-shadow: 0 3px 0 #a33110, 0 6px 8px rgba(0, 0, 0, .25), inset 0 1px 0 rgba(255, 255, 255, .5); }
+    .power:active { box-shadow: 0 1px 0 #a33110, 0 2px 3px rgba(0, 0, 0, .25), inset 0 1px 0 rgba(255, 255, 255, .5); }
+    .power .ic { width: 30px; height: 30px; }
+    .rocker { display: grid; grid-template-columns: 1fr 1fr; }
+    .rocker .key { height: 78px; border-radius: 39px 0 0 39px; }
+    .rocker .key + .key { border-radius: 0 39px 39px 0; border-left: 1px solid #c2beb4; }
+    .rocker .ic { width: 30px; height: 30px; }
+    .grid4 { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; }
+    .grid2 { display: grid; grid-template-columns: repeat(2, 1fr); gap: 8px; }
+    .key.frost { flex-direction: row; gap: 10px; font-size: 13px; color: #1f5fa8; }
+    .key.frost:disabled { color: #b0aca2; }
+    .power:disabled { opacity: .55; }
+    .note { display: flex; gap: 8px; align-items: center; font-size: 13px; margin: 0; color: #5d5a52; }
+
+    /* schedule and history, behind the two other dark keys */
+    .sheet { margin-top: 16px; }
+    .line { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 50px; }
+    .cap { font-size: 12px; font-weight: 700; letter-spacing: .06em; text-transform: uppercase; color: #5d5a52; }
+    .line .val { text-align: right; font-size: 13px; }
+    .field > .cap { display: block; margin: 12px 0 6px; }
+    .switch { position: relative; display: inline-block; width: 58px; height: 30px; flex: none; }
+    .switch input { position: absolute; opacity: 0; width: 100%; height: 100%; margin: 0; z-index: 1; cursor: pointer; }
+    .switch span { position: absolute; inset: 0; border-radius: 9px; background: #b7b3a8; box-shadow: inset 0 2px 4px rgba(0, 0, 0, .4); transition: background .15s; }
+    .switch span::after { content: ""; position: absolute; top: 3px; left: 3px; width: 26px; height: 24px; border-radius: 6px; background: linear-gradient(180deg, #fff, #d9d6cf); box-shadow: 0 2px 3px rgba(0, 0, 0, .35); transition: left .15s; }
+    .switch input:checked + span { background: #ff8a3d; }
+    .switch input:checked + span::after { left: 29px; }
+    .spacer { height: 4px; }
+    .sched-item { display: flex; align-items: center; gap: 12px; margin-bottom: 8px; }
+    .sched-item .txt { flex: 1; text-align: left; padding: 7px 10px; border: 2px solid #25292d; border-radius: 9px; color: #1c2a1c; line-height: 1.25;
+                       background: linear-gradient(180deg, #b3bfa2, #c7d2b5); box-shadow: inset 0 2px 5px rgba(0, 0, 0, .35); }
+    .sched-item .when { font-size: 21px; font-weight: 700; letter-spacing: .04em; }
+    .sched-item .days { font-size: 11px; font-weight: 700; text-transform: uppercase; letter-spacing: .04em; margin-left: 8px; }
+    .sched-item .what { display: block; font-size: 13px; font-weight: 500; }
+    .sched-item.is-off .txt > span { opacity: .28; }
+    .wide { width: 100%; margin-top: 6px; position: relative; min-height: 50px; border-radius: 14px; background: linear-gradient(180deg, #fefefd 0%, #dcd9d1 100%);
+            box-shadow: 0 3px 0 #aeaaa0, 0 6px 8px rgba(0, 0, 0, .22), inset 0 1px 0 #fff; font-size: 12px; font-weight: 700; letter-spacing: .06em; text-transform: uppercase; }
+    .editor-lg { margin-top: 16px; padding: 14px; border-radius: 16px; background: #d9d6cd; box-shadow: inset 0 2px 5px rgba(0, 0, 0, .25); }
+    .editor-lg h3 { margin: 0; font-size: 13px; font-weight: 700; letter-spacing: .08em; text-transform: uppercase; }
+    .editor-lg input[type="time"] { width: 100%; font: inherit; font-size: 24px; font-weight: 700; padding: 6px 10px; border: 2px solid #25292d; border-radius: 9px; color: #1c2a1c; background: #c0cbae; }
+    .choices { display: flex; flex-wrap: wrap; gap: 8px; }
+    .choices .choice, .daybtns .choice { min-height: 42px; padding: 0 12px; border-radius: 10px; background: linear-gradient(180deg, #fefefd 0%, #dcd9d1 100%);
+                                         box-shadow: 0 2px 0 #aeaaa0, 0 4px 5px rgba(0, 0, 0, .18), inset 0 1px 0 #fff; font-size: 12px; font-weight: 700; text-transform: uppercase; letter-spacing: .03em; }
+    .choices .choice.is-active, .daybtns .choice.is-active { background: #4a4f55; color: #fff; box-shadow: inset 0 2px 4px rgba(0, 0, 0, .5); transform: translateY(2px); }
+    .daybtns { display: flex; justify-content: space-between; gap: 4px; }
+    .daybtns .choice { flex: 1; padding: 0; }
+    .stepper-lg { display: flex; align-items: center; justify-content: center; gap: 18px; }
+    .stepper-lg button { width: 52px; height: 46px; border-radius: 12px; font-size: 24px; background: linear-gradient(180deg, #fefefd 0%, #dcd9d1 100%); box-shadow: 0 2px 0 #aeaaa0, 0 4px 5px rgba(0, 0, 0, .18), inset 0 1px 0 #fff; }
+    .stepper-lg .value { padding: 6px 12px; border: 2px solid #25292d; border-radius: 9px; background: #c0cbae; color: #1c2a1c; }
+    .stepper-lg .value b { font-size: 20px; }
+    .btn-row { display: flex; gap: 8px; margin-top: 14px; }
+    .btn-row button { flex: 1; min-height: 46px; border-radius: 12px; color: #fff; background: linear-gradient(180deg, #ff8f61 0%, #de411b 100%); box-shadow: 0 3px 0 #a33110, 0 5px 6px rgba(0, 0, 0, .2), inset 0 1px 0 rgba(255, 255, 255, .5);
+                      font-size: 12px; font-weight: 700; letter-spacing: .06em; text-transform: uppercase; }
+    .btn-row button.choice { color: #3a3a37; background: linear-gradient(180deg, #fefefd 0%, #dcd9d1 100%); box-shadow: 0 3px 0 #aeaaa0, 0 5px 6px rgba(0, 0, 0, .2), inset 0 1px 0 #fff; }
+    .btn-row button[data-action="sched-del"] { color: #b3261e; }
+    .btn-row button:disabled { opacity: .45; }
+    .hist-row { display: flex; gap: 10px; padding: 9px 0; border-top: 1px solid #cdc9bf; box-shadow: inset 0 1px 0 #fbfaf7; font-size: 13px; align-items: baseline; }
+    .h-when { white-space: nowrap; font-weight: 700; font-size: 12px; }
+    .h-text { flex: 1; }
+    .h-src { white-space: nowrap; color: #77736a; font-size: 11px; text-transform: uppercase; letter-spacing: .04em; }
+</style>
+<div class="remote">
+    <div class="toprow">
+        <div class="slide">
+            <template data-each="units"><button type="button" class="{{warn}}" data-action="unit:{{addr}}">{{name}}</button></template>
+        </div>
+        @@langmenu@@
+    </div>
+    <div class="banner" data-show="noserver" data-i18n="noServer"></div>
+    <div class="banner" data-show="offline" data-i18n="offline"></div>
+    <div class="banner" data-show="nounits" data-i18n="noUnits"></div>
+    @@unitalert@@
+
+    <div class="lcd" id="lcd">
+        <div class="lcd-modes">
+            <span class="seg s-heat"><svg class="ic" aria-hidden="true"><use href="#i-heat"></use></svg><span data-i18n="ms_heat"></span></span>
+            <span class="seg s-cool"><svg class="ic" aria-hidden="true"><use href="#i-cool"></use></svg><span data-i18n="ms_cool"></span></span>
+            <span class="seg s-dry"><svg class="ic" aria-hidden="true"><use href="#i-dry"></use></svg><span data-i18n="ms_dry"></span></span>
+            <span class="seg s-fan_only"><svg class="ic" aria-hidden="true"><use href="#i-fan_only"></use></svg><span data-i18n="ms_fan_only"></span></span>
+            <span class="seg s-auto"><svg class="ic" aria-hidden="true"><use href="#i-auto"></use></svg><span data-i18n="ms_auto"></span></span>
+            <span class="seg s-frost"><svg class="ic" aria-hidden="true"><use href="#i-frost"></use></svg><span class="nw">10 °C</span></span>
+        </div>
+        <div class="lcd-main">
+            <div>
+                <div class="lcd-num lcd-big"><span id="segbig"></span><span class="deg">°C</span></div>
+                <div data-i18n="targetLong"></div>
+            </div>
+            <div class="lcd-side">
+                <div class="lcd-num lcd-small"><span id="segsmall"></span><span class="deg">°C</span></div>
+                <div data-i18n="measured"></div>
+            </div>
+        </div>
+        <div class="lcd-info">
+            <span><svg class="ic" aria-hidden="true"><use href="#i-fan_only"></use></svg><span data-text="fan"></span></span>
+            <span><svg class="ic" aria-hidden="true"><use id="flapic" href="#i-swing"></use></svg><span data-text="flap"></span></span>
+            <span class="seg s-tx" data-i18n="sending"></span>
+        </div>
+        <div class="lcd-foot">
+            <div><svg class="ic" aria-hidden="true"><use href="#i-clock"></use></svg><span data-text="next"></span></div>
+            <div data-show="!noanswer"><svg class="ic" aria-hidden="true"><use href="#i-wifi"></use></svg><span><span data-text="lqi"></span>/255 · <span data-text="age"></span></span></div>
+            <div class="lcd-warn" data-show="noanswer"><svg class="ic" aria-hidden="true"><use href="#i-alert"></use></svg><span><span data-i18n="noAnswerShort"></span> · <span data-text="lastMsg"></span></span></div>
+        </div>
+    </div>
+
+    <div class="viewkeys">
+        <button type="button" class="key dark led" data-action="view:main" data-i18n="controls"></button>
+        <button type="button" class="key dark led" data-action="view:schedule" data-i18n="schedule"></button>
+        <button type="button" class="key dark led" data-action="view:history" data-i18n="history"></button>
+    </div>
+
+    <div class="pad" data-show="view:main">
+        <div class="row1">
+            <button type="button" class="key power" data-action="mode:off" aria-label="off"><svg class="ic" aria-hidden="true"><use href="#i-off"></use></svg></button>
+            <div class="rocker">
+                <button type="button" class="key" data-action="temp:-" aria-label="-"><svg class="ic" aria-hidden="true"><use href="#i-minus"></use></svg></button>
+                <button type="button" class="key" data-action="temp:+" aria-label="+"><svg class="ic" aria-hidden="true"><use href="#i-plus"></use></svg></button>
+            </div>
+            <div class="print" data-i18n="ms_off"></div>
+            <div class="print" data-i18n="temp"></div>
+        </div>
+        <div class="grid4">
+            <button type="button" class="key led" data-action="mode:heat"><svg class="ic" aria-hidden="true"><use href="#i-heat"></use></svg><span data-i18n="ms_heat"></span></button>
+            <button type="button" class="key led" data-action="mode:cool"><svg class="ic" aria-hidden="true"><use href="#i-cool"></use></svg><span data-i18n="ms_cool"></span></button>
+            <button type="button" class="key led" data-action="mode:dry"><svg class="ic" aria-hidden="true"><use href="#i-dry"></use></svg><span data-i18n="ms_dry"></span></button>
+            <button type="button" class="key led" data-action="mode:fan_only"><svg class="ic" aria-hidden="true"><use href="#i-fan_only"></use></svg><span data-i18n="ms_fan_only"></span></button>
+        </div>
+        <button type="button" class="key led frost" data-action="frost"><svg class="ic" aria-hidden="true"><use href="#i-frost"></use></svg><span><span class="nw">10 °C</span> · <span data-i18n="frost"></span></span></button>
+        <p class="note" data-show="auto"><svg class="ic" aria-hidden="true"><use href="#i-auto"></use></svg> <span data-i18n="autoNote"></span></p>
+        <div class="grid2">
+            <button type="button" class="key" data-action="fan:next"><svg class="ic" aria-hidden="true"><use href="#i-fan_only"></use></svg><span data-i18n="k_fan"></span></button>
+            <button type="button" class="key" data-action="flap:next"><svg class="ic" aria-hidden="true"><use href="#i-swing"></use></svg><span data-i18n="k_flap"></span></button>
+        </div>
+    </div>
+
+    <div class="sheet" data-show="view:schedule">
+        @@schedlist@@
+        @@editor@@
+    </div>
+
+    <div class="sheet" data-show="view:history">
+        <template data-each="history"><div class="hist-row {{cls}}"><span class="h-when">{{when}}</span><span class="h-text">{{text}}</span><span class="h-src">{{src}}</span></div></template>
+    </div>
+</div>
+<script>
+    /* The numbers of the screen are drawn as seven-segment digits, unlit segments stay faintly visible. */
+    (function () {
+        var SEG = { a: '13,4 47,4 52,10 47,16 13,16 8,10', g: '13,44 47,44 52,50 47,56 13,56 8,50', d: '13,84 47,84 52,90 47,96 13,96 8,90',
+                    f: '6,12 11,17 11,43 6,48 1,43 1,17', b: '54,12 59,17 59,43 54,48 49,43 49,17',
+                    e: '6,52 11,57 11,83 6,88 1,83 1,57', c: '54,52 59,57 59,83 54,88 49,83 49,57' };
+        var DIG = { '0': 'abcdef', '1': 'bc', '2': 'abged', '3': 'abgcd', '4': 'fgbc', '5': 'afgcd', '6': 'afgedc', '7': 'abc', '8': 'abcdefg', '9': 'abcdfg', '-': 'g', 'F': 'aefg' };
+        function seg(text) {
+            var x = 0, out = '';
+            text.split('').forEach(function (ch) {
+                if (ch === '.') { out += '<rect class="on" x="' + (x - 7) + '" y="86" width="10" height="10" rx="2"/>'; x += 8; return; }
+                var lit = DIG[ch] || '';
+                'abcdefg'.split('').forEach(function (s) {
+                    out += '<polygon class="' + (lit.indexOf(s) >= 0 ? 'on' : 'ghost') + '" points="' + SEG[s] + '" transform="translate(' + x + ',0)"/>';
+                });
+                x += 70;
+            });
+            return '<svg viewBox="-10 0 ' + x + ' 100" aria-hidden="true"><g transform="skewX(-5)">' + out + '</g></svg>';
+        }
+        /* u: the values of the unit that the page shows. One that the service did not get is null, and is drawn as dashes. */
+        App.theme('remote', function (u) {
+            var target = App.setpoint(u);
+            document.getElementById('segbig').innerHTML = seg(u.mode === 'off' ? '0FF' : (target === null ? '--.-' : target.toFixed(1)));
+            document.getElementById('segsmall').innerHTML = seg(u.local === null ? '--.-' : u.local.toFixed(1));
+            document.getElementById('lcd').classList.toggle('no-sp', target === null);
+            document.getElementById('flapic').setAttribute('href', '#i-' + (u.flap === null || u.flap === 'swing' ? 'swing' : 'flap' + u.flap));
+        });
+    })();
+</script>

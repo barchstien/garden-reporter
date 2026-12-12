@@ -4,7 +4,7 @@ This document describes what runs on the server `potager`, and how to operate it
 
 ## Purpose
 
-The server `potager` (192.168.1.66) works for the garden and for the house, with 6 Docker containers.
+The server `potager` (192.168.1.66) works for the garden and for the house, with 7 Docker containers.
 
 **For the garden.** The garden has probes and a water controller.
 A probe measures the soil moisture, the temperature, the light and its battery. It sends its measurements by radio every 15 minutes.
@@ -16,23 +16,26 @@ The server receives these measurements, stores them and displays them. 4 contain
 - **Grafana** displays them in dashboards;
 - the **backup** copies the data of these 3 into 1 archive per day.
 
-**For the house.** The house has 2 heat pumps, and the server controls them. 2 containers do this work:
+**For the house.** The house has 2 heat pumps, and the server controls them. 3 containers do this work:
 
 - **Zigbee2MQTT** talks to the heat pumps through a Zigbee coordinator, a radio device on the home network:
   its web page shows their state and changes their settings;
-- **Mosquitto** is the MQTT broker: the message server that Zigbee2MQTT needs.
+- **Mosquitto** is the MQTT broker: the message server that Zigbee2MQTT needs;
+- **mqtt-web-ui** serves the web page with which the people of the house control the heat pumps from a phone,
+  and changes the settings of the heat pumps at the times of a schedule.
 
 The backup container also copies the data of Zigbee2MQTT into each archive.
 
-This document calls these 6 containers, with their data, **production**. It describes what the 6 have in common,
-and the 4 containers of the garden in full. [ZIGBEE.md](ZIGBEE.md) describes Zigbee2MQTT and Mosquitto in full.
+This document calls these 7 containers, with their data, **production**. It describes what the 7 have in common,
+and the 4 containers of the garden in full. [ZIGBEE.md](ZIGBEE.md) describes Zigbee2MQTT and Mosquitto in full,
+and [mqtt-web-ui/README.md](mqtt-web-ui/README.md) describes `mqtt-web-ui` in full.
 
 ## Approach
 
 Production is operated with 6 rules.
 
-1. **The files of `collector/` define production.** `compose.yaml` defines the containers, and the 2 `Dockerfile` define
-   the 2 images that are built on the server. A change in these files reaches the running containers when you deploy it, not before.
+1. **The files of `collector/` define production.** `compose.yaml` defines the containers, and the 3 `Dockerfile` define
+   the 3 images that are built on the server. A change in these files reaches the running containers when you deploy it, not before.
 2. **The versions are fixed in these files**: InfluxDB, Grafana, Mosquitto, Zigbee2MQTT, rclone, Python and the Python libraries
    (see "Versions"). Docker never takes a newer one by itself: a version changes only when you change its line.
 3. **The data is outside the containers**, in Docker volumes and in the folders `backups/` and `zigbee2mqtt-data/`.
@@ -40,13 +43,17 @@ Production is operated with 6 rules.
 4. **The secrets are not in git.** The tokens of InfluxDB and the Google sign-in are files of the folder `secrets/`:
    each container gets the files that it needs, read-only. The secret of Zigbee2MQTT is the Zigbee network key,
    which encrypts its radio traffic with the heat pumps: it is in `zigbee2mqtt-data/`.
-5. **One archive holds all the data of production**: the data of InfluxDB, the database of Grafana,
+5. **One archive holds the data of production, except the data of `mqtt-web-ui`**: the data of InfluxDB, the database of Grafana,
    the configuration of the collector, the files of `secrets/`, and the data folder of Zigbee2MQTT without its log files.
-   With this repository, it is enough to rebuild production on a new server.
+   With this repository, it is enough to rebuild production on a new server. No archive holds the data of `mqtt-web-ui`,
+   the schedule and the history of the heat pumps: on a new server, a person types the schedule again
+   ("Open points" in [mqtt-web-ui/README.md](mqtt-web-ui/README.md)).
 6. **A change of the 4 containers of the garden is tested before it is deployed, and an archive is put aside before the deployment.**
    The test runs on the test instance, a second set of these 4 containers on the same server: [test/README.md](test/README.md).
    The archive is what you restore if the deployment damages the data of the garden.
    The test instance does not have Mosquitto and Zigbee2MQTT: "Approach" in [ZIGBEE.md](ZIGBEE.md) says what takes the place of the test.
+   It does not have `mqtt-web-ui` either, which has automated tests of its own
+   ("Automated tests" in [mqtt-web-ui/README.md](mqtt-web-ui/README.md)).
 
 ## Architecture
 
@@ -68,6 +75,9 @@ Production is operated with 6 rules.
 
   2 heat pumps <--- Zigbee radio ---> Zigbee coordinator <--- home network ---> ZIGBEE2MQTT --- MQTT ---> MOSQUITTO
   the detail of this line: "Architecture" in ZIGBEE.md
+
+  you, on a phone --- HTTP, port 8090 ---> MQTT-WEB-UI --- MQTT ---> MOSQUITTO, where ZIGBEE2MQTT takes the commands
+  the detail of this line: "Architecture" in mqtt-web-ui/README.md
 ```
 
 **The containers.** `compose.yaml` gives each of them 2 names.
@@ -80,10 +90,11 @@ influxdb       garden-reporter-influxdb       stores the measurements
 grafana        garden-reporter-grafana        displays the measurements in dashboards
 backup         garden-reporter-backup         makes 1 archive per day, uploads it, deletes old archives
 zigbee2mqtt    garden-reporter-zigbee2mqtt    controls the 2 heat pumps of the house
-mosquitto      garden-reporter-mosquitto      carries the MQTT messages of Zigbee2MQTT
+mosquitto      garden-reporter-mosquitto      carries the MQTT messages of Zigbee2MQTT and of mqtt-web-ui
+mqtt-web-ui    garden-reporter-mqtt-web-ui    serves the web page that controls the 2 heat pumps, runs their schedule
 ```
 
-`compose.yaml` defines a seventh service, `restore`, which has no permanent container:
+`compose.yaml` defines an eighth service, `restore`, which has no permanent container:
 the restore command creates a container for the time of 1 restore, then removes it ("The restore command").
 `docker compose run --rm backup`, followed by a command, creates a container in the same way,
 for 1 command of the backup script or 1 `influx` command ("Commands of the backup").
@@ -97,19 +108,21 @@ volume collector_garden-reporter-influx-config    InfluxDB: settings of the infl
                                                   On potager: with the first operator token, in clear text.
                                                   Not in the archives
 volume collector_garden-reporter-grafana          Grafana: grafana.db (dashboards, users, data source)
+volume collector_garden-reporter-mqtt-web-ui      mqtt-web-ui: the schedule and the history of the heat pumps.
+                                                  Not in the archives
 volume garden-collector                           collector: collector.yaml and water-web-config.yaml
 folder backups/                                   the archives
 folder zigbee2mqtt-data/                          Zigbee2MQTT: its settings, the Zigbee network key, the paired heat pumps.
                                                   Its folder log/ is not in the archives
 ```
 
-The first 3 volumes carry the name of the Compose project, `collector`. The volume `garden-collector` does not:
+The first 4 volumes carry the name of the Compose project, `collector`. The volume `garden-collector` does not:
 `compose.yaml` declares it `external`, so Compose uses the volume of this exact name, and neither creates nor deletes it.
 `docker volume ls` also shows volumes with a name of 64 characters. They are empty: the image of the backup is built on the image
 of InfluxDB, which declares 2 volumes, so Docker creates 2 of them for each backup container. The image of Mosquitto declares 2 volumes too,
 so Docker creates 2 for its container: they stay empty, because Mosquitto keeps no data. `docker compose down` leaves them behind.
 
-**The network.** InfluxDB, Grafana, the backup, Mosquitto and Zigbee2MQTT are on the network `collector_default`,
+**The network.** InfluxDB, Grafana, the backup, Mosquitto, Zigbee2MQTT and `mqtt-web-ui` are on the network `collector_default`,
 which Compose creates.
 On it, the name of a service is the address of its container: the backup reaches InfluxDB at `http://influxdb:8086`.
 The collector uses the network of the server directly (`network_mode: host`):
@@ -123,11 +136,12 @@ it listens on ports 8000 and 8087 of the server, and reaches InfluxDB at `http:/
   ([README.md](README.md), "TCP Serial").
 - Zigbee2MQTT: <http://192.168.1.66:8080>, the state and the settings of the heat pumps.
 - Mosquitto: <http://192.168.1.66:9883>, the statistics of the broker. "Architecture" in [ZIGBEE.md](ZIGBEE.md) gives its other ports.
+- `mqtt-web-ui`: <http://192.168.1.66:8090>, the page that controls the heat pumps, made for a phone.
 
 **The files of `collector/`.**
 
 ```
-compose.yaml                         the 7 services: image, version, ports, volumes, settings
+compose.yaml                         the 8 services: image, version, ports, volumes, settings
 Dockerfile, Pipfile, Pipfile.lock    the image of the collector: Python and the Python libraries
 source/                              the code of the collector
 backup-service/                      the image of the backup: its Dockerfile, backup.sh and restore.sh
@@ -138,6 +152,7 @@ water-web-config.yaml                Production reads its own, in a volume: "Con
 test/                                the test instance
 mosquitto/mosquitto.conf             the configuration of Mosquitto
 zigbee2mqtt-data/                    the data folder of Zigbee2MQTT. Not in git
+mqtt-web-ui/                         the image of mqtt-web-ui: its Dockerfile, its code, its page, its tests
 ```
 
 Type the commands of this document on the server, in `collector/`. There, `docker compose` reads `compose.yaml` and acts on production.
@@ -147,24 +162,26 @@ for example `garden-2026-12-08_1838.tar.gz`.
 ## Look at the state, stop, start
 
 ```bash
-# List the containers. The 6 of production are listed, each with "Up" in the column STATUS
+# List the containers. The 7 of production are listed, each with "Up" in the column STATUS
 docker compose ps
 # Show the log of the collector and follow it. Ctrl-C stops the display, not the collector.
-# The other services: influxdb, grafana, backup, zigbee2mqtt, mosquitto
+# The other services: influxdb, grafana, backup, zigbee2mqtt, mosquitto, mqtt-web-ui
 docker compose logs -f collector
-# Stop the 6 containers of production. The containers and the data stay on the server
+# Stop the 7 containers of production. The containers and the data stay on the server
 docker compose stop
 # Start them again, unchanged
 docker compose start
 ```
 
-After a start, check 3 things. `docker compose ps` lists the 6 containers with `Up`.
+After a start, check 4 things. `docker compose ps` lists the 7 containers with `Up`.
 Zigbee2MQTT passes "Check that Zigbee2MQTT works" in [ZIGBEE.md](ZIGBEE.md).
+`mqtt-web-ui` passes "Check that the service works" in [mqtt-web-ui/README.md](mqtt-web-ui/README.md).
 The collector records: check the points "In the log of the collector" in step 5 of "Deploy a change".
 
 `docker compose stop` and `docker compose start` do not apply a change of `compose.yaml`, nor of the files that an image is built from.
 `docker compose up -d` does, with or without `--build`: it is the command of a deployment ("Deploy a change").
-Never type `docker compose down -v`: it deletes the volumes of InfluxDB and Grafana, with all the measurements, without asking.
+Never type `docker compose down -v`: it deletes the volumes of InfluxDB, of Grafana and of `mqtt-web-ui`, with all the measurements
+and the schedule of the heat pumps, without asking.
 
 `compose.yaml` sets `restart: always` for every service except `restore`: Docker starts a container again when its program ends,
 and starts these containers when the server boots, also the ones that you stopped
@@ -174,21 +191,24 @@ and starts these containers when the server boots, also the ones that you stoppe
 
 To deploy is to make production match the files of `collector/`. The command is `docker compose up -d --build`:
 
-1. It builds the image of the collector and the image of the backup again, from the files.
-   Without `--build`, the command keeps the 2 images as they are.
+1. It builds the image of the collector, the image of the backup and the image of `mqtt-web-ui` again, from the files.
+   Without `--build`, the command keeps the 3 images as they are.
 2. It compares each container with `compose.yaml` and with its image, and replaces the containers that differ.
    A container that does not differ keeps running.
 3. It leaves the volumes as they are: the data stays.
 
-A deployment applies a change in `compose.yaml`, `Dockerfile`, `Pipfile`, `Pipfile.lock`, `source/` or `backup-service/`.
+A deployment applies a change in `compose.yaml`, `Dockerfile`, `Pipfile`, `Pipfile.lock`, `source/`, `backup-service/` or `mqtt-web-ui/`.
 It does not apply a change in `collector.yaml` or `water-web-config.yaml` (see "Configuration of the collector"),
 nor a change in a file of `secrets/` (see "Secrets"), nor a change in the configuration of Mosquitto or of Zigbee2MQTT
 ("Stop, start, change the configuration" in [ZIGBEE.md](ZIGBEE.md)).
 
 A deployment has 5 steps. They are made for a change of the 4 containers of the garden.
 A change of the lines of `mosquitto` or `zigbee2mqtt` in `compose.yaml` follows "Change a version" in [ZIGBEE.md](ZIGBEE.md) instead.
-Deploy such a change before another one: step 4 applies every change of `compose.yaml` that is not deployed yet,
-and Zigbee2MQTT would then start in a new version without the copy of `zigbee2mqtt-data/` that "Change a version" makes first.
+A change of the folder `mqtt-web-ui/`, or of the lines of `mqtt-web-ui` in `compose.yaml`, follows "Deploy a change"
+in [mqtt-web-ui/README.md](mqtt-web-ui/README.md) instead.
+Deploy such a change before another one: step 4 applies every change of `compose.yaml` and of `mqtt-web-ui/` that is not deployed yet.
+Zigbee2MQTT would then start in a new version without the copy of `zigbee2mqtt-data/` that "Change a version" makes first,
+and `mqtt-web-ui` with a change that its automated tests did not check.
 
 **Step 1: change the files.**
 One exception: when the change concerns the service `backup` in `compose.yaml`, do step 2 first.
@@ -212,17 +232,18 @@ Follow "Run the test instance" in [test/README.md](test/README.md). It ends with
 **Step 4: deploy.**
 
 ```bash
-# Build the 2 images again and replace the containers that differ from the files
+# Build the 3 images again and replace the containers that differ from the files
 docker compose up -d --build
 ```
 
 At its end, Compose shows `Started` for each container that it replaced, and `Running` for each container that it kept.
 If it shows `Started` for `garden-reporter-zigbee2mqtt`, do "Check that Zigbee2MQTT works" in [ZIGBEE.md](ZIGBEE.md).
+If it shows `Started` for `garden-reporter-mqtt-web-ui`, do "Check that the service works" in [mqtt-web-ui/README.md](mqtt-web-ui/README.md).
 
 **Step 5: check production.** Wait 20 minutes: each probe sends once every 15 minutes.
 
 ```bash
-# List the containers. The 6 of production are listed, each with "Up" in the column STATUS
+# List the containers. The 7 of production are listed, each with "Up" in the column STATUS
 docker compose ps
 # Show what the collector printed in the last 20 minutes
 docker compose logs --since 20m collector
@@ -300,25 +321,26 @@ Check the archive of step 2 in the same way and use it, or stay with the new ver
 Put the files back as they were before the change. Then:
 
 ```bash
-# Remove the 6 containers and the network. The volumes and zigbee2mqtt-data/ stay.
+# Remove the 7 containers and the network. The volumes and zigbee2mqtt-data/ stay.
 # Zigbee2MQTT is removed too: no command reaches the heat pumps until the last command of this block
 docker compose down
 # Delete the 3 volumes of InfluxDB and Grafana, which hold the converted data.
 # The volume garden-collector stays: the restore writes the 2 configuration files of the archive into it
 docker volume rm collector_garden-reporter-influx-data collector_garden-reporter-influx-config \
     collector_garden-reporter-grafana
-# Build the 2 images again, from the files that you put back
+# Build the 3 images again, from the files that you put back
 docker compose build
 # Start InfluxDB alone, in the old version, on empty volumes
 docker compose up -d influxdb
 # Restore the archive. The command asks: Replace ALL current data of production with <archive>? Type yes:
 docker compose run --rm restore keep/<archive>
-# Start the 5 other containers: Grafana, the collector, the backup, Mosquitto and Zigbee2MQTT
+# Start the 6 other containers: Grafana, the collector, the backup, Mosquitto, Zigbee2MQTT and mqtt-web-ui
 docker compose up -d
 ```
 
 "The restore command", in "Restore", gives the lines that the restore prints, and what to do with each error.
-Then do "Check that Zigbee2MQTT works" in [ZIGBEE.md](ZIGBEE.md), and check production as in step 5.
+Then do "Check that Zigbee2MQTT works" in [ZIGBEE.md](ZIGBEE.md) and "Check that the service works"
+in [mqtt-web-ui/README.md](mqtt-web-ui/README.md), and check production as in step 5.
 Delete from `backups/` the archives made between the deployment and the way back:
 their names give the date and the time. They hold the data of the new version.
 
@@ -353,8 +375,8 @@ with the old one of the repository.
 
 ## Backup
 
-All the data of production is on the disk of 1 server. The backup protects it against a failure of the disk
-or of the server, against a mistake that destroys data, and against a deployment that goes wrong.
+All the data of production is on the disk of 1 server. The backup protects it, except the data of `mqtt-web-ui`,
+against a failure of the disk or of the server, against a mistake that destroys data, and against a deployment that goes wrong.
 It keeps archives in 2 places: on the server, in `backups/`, where an archive is at hand for a restore;
 and on Google Drive, where the archives survive the server.
 
@@ -468,15 +490,17 @@ of <https://drive.google.com>. The setup gives rclone the scope `drive.file`, an
 
 ## Restore
 
-A restore replaces the data of production with the content of 1 archive: all the data of InfluxDB (measurements, users, tokens),
+A restore replaces the data of production that the archives hold with the content of 1 archive:
+all the data of InfluxDB (measurements, users, tokens),
 the database of Grafana, the 2 configuration files of the collector, and the files of `zigbee2mqtt-data/` that the archive holds.
 It replaces the 4 together, except `zigbee2mqtt-data/` in the 2 cases of "The restore command".
 What changed in them after the archive is lost.
-A restore changes nothing else: neither `secrets/`, nor the files of the repository, nor the log files of Zigbee2MQTT.
+A restore changes nothing else: neither `secrets/`, nor the files of the repository, nor the log files of Zigbee2MQTT,
+nor the data of `mqtt-web-ui`.
 It brings back the tokens that were valid when the archive was made: if you replaced them since then
 because somebody else knew them, replace them again after the restore ("Replace a token").
 
-To get 1 dashboard back, do not run a restore: it replaces all the data of production. Load the archive into the test instance ("Run the test instance"
+To get 1 dashboard back, do not run a restore: it replaces the 4 together. Load the archive into the test instance ("Run the test instance"
 in [test/README.md](test/README.md)), export the dashboard from the Grafana of the test instance, and import it in the Grafana of production
 ([Grafana documentation](https://grafana.com/docs/grafana/latest/visualizations/dashboards/share-dashboards-panels/), "Export a dashboard as code").
 
@@ -563,7 +587,7 @@ mv backups/<archive> backups/keep/
 # If this backup fails because the data is damaged, go on without it
 docker compose run --rm backup once
 mv backups/<new archive> backups/keep/
-# Stop Grafana, the collector, the backup and Zigbee2MQTT. InfluxDB and Mosquitto keep running.
+# Stop Grafana, the collector, the backup and Zigbee2MQTT. InfluxDB, Mosquitto and mqtt-web-ui keep running.
 # No command reaches the heat pumps until Zigbee2MQTT starts again, with the last command of this procedure
 docker compose stop grafana collector backup zigbee2mqtt
 # Restore the archive. The command asks: Replace ALL current data of production with <archive>? Type yes:
@@ -610,7 +634,7 @@ cp <path of the archive> backups/keep/
 tar -xzf backups/keep/<archive> --strip-components=1 --wildcards '*/secrets'
 # Create the volume of the collector. compose.yaml declares it external, so Compose does not create it
 docker volume create garden-collector
-# Build the 2 images
+# Build the 3 images
 docker compose build
 # Start InfluxDB alone. It is empty: the restore sets it up
 docker compose up -d influxdb
@@ -621,7 +645,8 @@ docker compose up -d grafana collector backup
 ```
 
 Then check the 4 containers of the garden as in step 5 of "Deploy a change": at this point, `docker compose ps` lists these 4 only.
-Mosquitto and Zigbee2MQTT, the 2 other containers of production, come last: follow "Start on a new server" in [ZIGBEE.md](ZIGBEE.md).
+Mosquitto, Zigbee2MQTT and `mqtt-web-ui`, the 3 other containers of production, come last: follow "Start on a new server"
+in [ZIGBEE.md](ZIGBEE.md), then "Start on a new server" in [mqtt-web-ui/README.md](mqtt-web-ui/README.md).
 
 ## Secrets
 
@@ -718,6 +743,7 @@ docker compose run --rm backup influx auth delete --id <ID of the old token>
 
 Each version is written in the file and the line that this table gives. To change a version, change its line, then follow
 "Deploy a change". For Mosquitto and Zigbee2MQTT, follow "Change a version" in [ZIGBEE.md](ZIGBEE.md) instead.
+For the 2 lines whose file is in `mqtt-web-ui/`, follow "Deploy a change" in [mqtt-web-ui/README.md](mqtt-web-ui/README.md) instead.
 
 ```
 InfluxDB            compose.yaml                 image: influxdb:2.10.1
@@ -727,7 +753,9 @@ Mosquitto           compose.yaml                 image: eclipse-mosquitto:2.1.4-
 Zigbee2MQTT         compose.yaml                 image: ghcr.io/koenkk/zigbee2mqtt:2.14.4
 rclone              backup-service/Dockerfile    FROM rclone/rclone:1.76.0 AS rclone
 Python              Dockerfile                   FROM python:3.14.10-slim-trixie
+                    mqtt-web-ui/Dockerfile       FROM python:3.14.10-slim-trixie
 Python libraries    Pipfile.lock                 1 exact version per library
+                    mqtt-web-ui/requirements.txt 1 exact version per library
 ```
 
 - **InfluxDB** is written in 2 files: the image of the backup is built on the image of InfluxDB,
@@ -743,8 +771,11 @@ Python libraries    Pipfile.lock                 1 exact version per library
   Change them together with the line of `backup-service/Dockerfile`.
 - **Python** 3.14 gets security fixes until 2030-10 ([Python documentation](https://devguide.python.org/versions/)).
   The command at the end of this section names the same image: change it together with the line of `Dockerfile`.
+  The line of `mqtt-web-ui/Dockerfile` fixes the Python of `mqtt-web-ui`: it can change without the 2 others.
 - **Python libraries.** `Pipfile` lists the libraries of the collector, without version. `Pipfile.lock` fixes the version of each one.
   The command below writes `Pipfile.lock` again, with the newest versions. The new file is a change: test it and deploy it.
+  `mqtt-web-ui/requirements.txt` fixes the libraries of `mqtt-web-ui`: the first lines of `mqtt-web-ui/requirements.in`
+  say how to change a version.
 - **Not fixed**: 2 tools that a build installs in the images, `pipenv` in the image of the collector and the `sqlite3` command
   in the image of the backup. A build can install a newer version of them.
 
@@ -762,7 +793,7 @@ Until 2026-12-10, production was 3 containers without backup: InfluxDB 2.7.10, G
 was a variable of the file `env_file`. The upgrade to the versions of InfluxDB, Grafana and Python above was rehearsed
 on the test instance, then done on production on 2026-12-10. The archives made just before it are in `backups/keep/`.
 The procedure of this upgrade, `UPGRADE.md`, served once and is deleted: git holds it in commit `a5e9dca`.
-Mosquitto and Zigbee2MQTT were added on 2026-12-11.
+Mosquitto and Zigbee2MQTT were added on 2026-12-11, and `mqtt-web-ui` on 2026-12-12.
 
 2 things of that time are still on the server. Delete them when you no longer need them:
 

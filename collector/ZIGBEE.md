@@ -1,8 +1,8 @@
 # Zigbee2MQTT and Mosquitto
 
-This document describes 2 of the 6 containers of production, and how to operate them: Zigbee2MQTT, which controls
+This document describes 2 of the 7 containers of production, and how to operate them: Zigbee2MQTT, which controls
 the 2 heat pumps of the house, and Mosquitto, which Zigbee2MQTT needs. [OPERATIONS.md](OPERATIONS.md) describes
-production as a whole: the server `potager` (192.168.1.66), the 4 other containers, and what the 6 have in common.
+production as a whole: the server `potager` (192.168.1.66), the 5 other containers, and what the 7 have in common.
 
 ## Purpose
 
@@ -17,14 +17,17 @@ shows each heat pump with its state, and changes its settings.
 
 MQTT is a protocol for messages between programs: a program publishes a message under a name, the topic, to a server,
 the broker, and the broker passes the message on to the programs that subscribed to this topic. Mosquitto is an MQTT broker.
-Zigbee2MQTT publishes the state of the heat pumps to Mosquitto, and takes commands for them from it.
-No other service of `compose.yaml` uses Mosquitto: it runs because "Zigbee2MQTT requires a MQTT-Server connection to operate"
+Zigbee2MQTT publishes the state of the heat pumps to Mosquitto, and takes commands for them from it:
+"Zigbee2MQTT requires a MQTT-Server connection to operate"
 ([Zigbee2MQTT documentation](https://www.zigbee2mqtt.io/guide/configuration/mqtt.html)).
+1 other service of `compose.yaml` uses Mosquitto: `mqtt-web-ui`, which serves the web page for phones that controls the heat pumps.
+It reads their state from Mosquitto, and publishes there the commands that Zigbee2MQTT takes
+([mqtt-web-ui/README.md](mqtt-web-ui/README.md)).
 Mosquitto keeps nothing on disk: `mosquitto/mosquitto.conf` does not turn on `persistence`.
 
 ## Approach
 
-Rules 1 to 5 of production ("Approach" in OPERATIONS.md) hold for these 2 containers as for the 4 others.
+Rules 1 to 5 of production ("Approach" in OPERATIONS.md) hold for these 2 containers as for the 4 containers of the garden.
 Rule 6, the test before a deployment, covers the 4 containers of the garden only. These 2 containers have 2 rules of their own.
 
 1. **The folder `zigbee2mqtt-data/` holds all that Zigbee2MQTT knows**: its settings, the Zigbee network key
@@ -108,13 +111,15 @@ that it takes the new value, and set the old value back. A heat pump that does n
 ## Stop, start, change the configuration
 
 ```bash
-# Stop Zigbee2MQTT and Mosquitto. The 4 other containers of production keep running
+# Stop Zigbee2MQTT and Mosquitto. The 5 other containers of production keep running
 docker compose stop zigbee2mqtt mosquitto
 # Start them again. Then do "Check that Zigbee2MQTT works"
 docker compose start mosquitto zigbee2mqtt
 ```
 
 While Zigbee2MQTT is stopped, its web page is down and no command reaches the heat pumps.
+The page of `mqtt-web-ui` then shows "Zigbee2MQTT is unreachable", and its schedule waits
+(case 3 in [mqtt-web-ui/FAILURES.md](mqtt-web-ui/FAILURES.md)).
 
 **The configuration of Zigbee2MQTT** is `zigbee2mqtt-data/configuration.yaml`.
 Zigbee2MQTT reads it when it starts, and writes into it while it runs:
@@ -130,7 +135,8 @@ The documentation lists, among what requires to pair all the devices again:
 After a change, type `docker compose restart mosquitto`, then `docker compose ps mosquitto`: the column STATUS shows `Up`.
 With `Restarting`, Mosquitto refuses the file: `docker compose logs --tail 20 mosquitto` gives the error. Correct the file
 and restart Mosquitto again. Zigbee2MQTT connects again by itself: `docker compose logs --since 1m zigbee2mqtt`
-shows `Connected to MQTT server`.
+shows `Connected to MQTT server`. `mqtt-web-ui` does too: `docker compose logs --since 1m mqtt-web-ui`
+shows `connected to Mosquitto`.
 
 ## Change a version
 
@@ -152,7 +158,7 @@ Change the line `image:` of `zigbee2mqtt` in `compose.yaml`. Then:
 
 ```bash
 # Replace the container of Zigbee2MQTT with one of the new version.
-# The command names the 2 services: it leaves the 4 other containers of production as they are
+# The command names the 2 services: it leaves the 5 other containers of production as they are
 docker compose up -d mosquitto zigbee2mqtt
 ```
 
@@ -178,7 +184,8 @@ A folder `zigbee2mqtt-data-failed-<date>_<time>` holds files that belong to root
 
 **Mosquitto** has no data to copy. Change the line `image:` of `mosquitto` in `compose.yaml`, and type
 `docker compose up -d mosquitto zigbee2mqtt`. Then `docker compose logs --since 1m zigbee2mqtt` shows `Connected to MQTT server`,
-and <http://192.168.1.66:9883> answers. If not, put the old line back and type the same command.
+`docker compose logs --since 1m mqtt-web-ui` shows `connected to Mosquitto`, and <http://192.168.1.66:9883> answers.
+If not, put the old line back and type the same command.
 
 **Another line of these 2 services in `compose.yaml`**, such as a port, is applied with the same command.
 A line of `zigbee2mqtt` replaces the container of Zigbee2MQTT: do "Check that Zigbee2MQTT works".
@@ -207,6 +214,8 @@ With the first line and without the second, every command of `./test/test.sh`, t
 `depends on undefined service "mosquitto": invalid compose project`. With neither line, no command fails:
 the test instance starts a second copy of the service. If its address is `ws://localhost:9001` or `ws://192.168.1.66:9001`,
 this copy connects to the Mosquitto of production.
+
+The service `mqtt-web-ui` is connected in this way: it has the address `mqtt://mosquitto:1883` and these 2 lines.
 
 ## Put `zigbee2mqtt-data/` back from an archive
 
@@ -305,7 +314,7 @@ Zigbee2MQTT calls it the onboarding: "On first start, Zigbee2MQTT will start the
 
 ## Limits
 
-- **No port asks for a login.** `compose.yaml` publishes 3 ports on every address of the server, IPv4 and IPv6.
+- **No port asks for a login.** `compose.yaml` publishes 3 ports of these 2 containers on every address of the server, IPv4 and IPv6.
   Every machine of the home network, and every machine connected to the VPN of the server (interface `wg0`), reaches them.
   The server also has a public IPv6 address (`ip -6 addr show scope global`): a machine outside the house reaches them too,
   unless the router blocks the IPv6 connections that come from outside. The 3 ports:
@@ -319,6 +328,9 @@ Zigbee2MQTT calls it the onboarding: "On first start, Zigbee2MQTT will start the
     A program that connects there reads the state of the heat pumps and sends them commands.
   - Port 9883, the web page of Mosquitto. No password is possible: "Authentication is not currently possible"
     (same documentation, option `protocol`). The page only displays numbers.
+
+  Port 8090, the page of `mqtt-web-ui`, is published in the same way, and controls the heat pumps without a login too
+  ("Open points" in [mqtt-web-ui/README.md](mqtt-web-ui/README.md)).
 - **An archive holds `zigbee2mqtt-data/` as it was at the last backup.** The backup runs once a day: if the disk is lost,
   a pairing, a name or a setting changed since the last backup is lost with it. After such a change,
   `docker compose run --rm backup once` makes an archive at once.

@@ -1,0 +1,55 @@
+<div class="head">
+    <a href="" class="title-link"><h1>heat-pump-control</h1></a>
+    @@langmenu@@
+</div>
+
+<div class="content-column">
+    <div class="banner" data-show="noserver" data-i18n="noServer"></div>
+    <div class="banner" data-show="offline" data-i18n="offline"></div>
+    <div class="banner" data-show="nounits" data-i18n="noUnits"></div>
+
+    <div class="card">
+        <div class="tabs">
+            <template data-each="units"><button type="button" class="tab {{warn}}" data-action="unit:{{addr}}">{{name}}</button></template>
+        </div>
+        @@unitalert@@
+        <div class="art" aria-hidden="true"><pre><span class="sky"> *   .    *    .   *    .    *</span>&#10;   , ,     ^_^     ,_,     ^ ^&#10;  (@,@)   (-,-)   (o,o)   (*,*)&#10;  (`"')   (`"')   {`"'}   [`"']&#10;<span class="perch">---"-"-----"-"-----"-"-----"-"---</span></pre></div>
+
+        <div class="climate">
+            <div class="readout">
+                <div class="cap" data-i18n="measuredLong"></div>
+                <div class="big"><span data-text="local"></span><small>°C</small></div>
+            </div>
+            <div class="stepper-lg main">
+                <button type="button" data-action="temp:-" aria-label="-"><svg class="ic" aria-hidden="true"><use href="#i-minus"></use></svg></button>
+                <div class="value"><small data-i18n="targetLong"></small><b><span data-text="setpoint"></span> °C</b></div>
+                <button type="button" data-action="temp:+" aria-label="+"><svg class="ic" aria-hidden="true"><use href="#i-plus"></use></svg></button>
+            </div>
+            <div class="sending"><span data-show="pending" data-i18n="sending"></span></div>
+        </div>
+
+        @@tiles-ic@@
+
+        <details class="more">
+            <summary><span data-i18n="more"></span><span class="sum"><span data-text="fan"></span> · <span data-text="flap"></span></span><svg class="ic chev" aria-hidden="true"><use href="#i-chev"></use></svg></summary>
+            @@more@@
+        </details>
+    </div>
+
+    <div class="card">
+        <h2 data-i18n="schedule"></h2>
+        @@schedlist@@
+        @@editor@@
+    </div>
+
+    <div class="card">
+        <div class="statusline is-warn" data-show="noanswer"><svg class="ic" aria-hidden="true"><use href="#i-alert"></use></svg><span><span data-i18n="noAnswerShort"></span> · <span data-text="lastMsg"></span></span></div>
+        <div class="statusline" data-show="!noanswer"><svg class="ic" aria-hidden="true"><use href="#i-wifi"></use></svg><span><span data-i18n="signal"></span> <span data-text="lqi"></span>/255 · <span data-i18n="updated"></span> <span data-text="age"></span></span></div>
+        <details class="hist">
+            <summary><span data-i18n="history"></span><svg class="ic chev" aria-hidden="true"><use href="#i-chev"></use></svg></summary>
+            <div class="hist-list">
+                <template data-each="history"><div class="hist-row {{cls}}"><span class="h-when">{{when}}</span><span class="h-text">{{text}}</span><span class="h-src">{{src}}</span></div></template>
+            </div>
+        </details>
+    </div>
+</div>
